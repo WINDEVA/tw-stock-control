@@ -95,23 +95,31 @@ def main():
     symbols=set(os.getenv("HISTORY_SYMBOLS","").replace(","," ").split())
     if symbols and not symbols<=allowed["TWSE"]|allowed["TPEx"]: raise ValueError("Unknown selected symbols")
     print("Anchor:",anchor,"offset:",offset,"days:",days,"selected symbols:",len(symbols),"dry:",dry,flush=True)
-    # Current master is already used by daily import. Ensure FK rows for current securities.
+    def sources(dt):
+        return {"TWSE":endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX",date=dt.replace("-",""),type="ALLBUT0999",response="json"),
+                "TPEx":endpoint("https://www.tpex.org.tw/www/zh-tw/afterTrading/otc",date=dt.replace("-","/"),type="EW",response="json")}
+    selected_markets=[m for m in allowed if not symbols or symbols&allowed[m]]
+    # Preflight both selected feeds on the latest completed date before ANY writes.
+    latest={}
+    for market in selected_markets:
+        src=sources(da)[market]
+        rows=parse_report(get(src),da,market,allowed[market],src)
+        base={r["symbol"]:r for r in (qa if market=="TWSE" else qb)}
+        overlap=[r for r in rows if r["symbol"] in base]
+        mismatches=[r["symbol"] for r in overlap if any(r[k]!=base[r["symbol"]][k] for k in ("open","high","low","close","volume"))]
+        if len(overlap)<100 or mismatches:
+            raise ValueError("Preflight "+market+" daily sources differ; mismatched symbols "+str(mismatches[:10])+"; no writes")
+        latest[market]=rows
+        print("Preflight",market,"matching OHLCV",len(overlap),flush=True)
+        time.sleep(4)
     if not dry: upsert("stocks",ma+mb,"symbol",url,key)
     completed=0; failures=[]; written=0
     for dt in days:
-        sources={"TWSE":endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX",date=dt.replace("-",""),type="ALLBUT0999",response="json"),
-                 "TPEx":endpoint("https://www.tpex.org.tw/www/zh-tw/afterTrading/otc",date=dt.replace("-","/"),type="EW",response="json")}
-        for market,src in sources.items():
-            if symbols and not symbols&allowed[market]: continue
+        for market in selected_markets:
+            src=sources(dt)[market]
             try:
-                rows=parse_report(get(src),dt,market,allowed[market],src)
-                # Compare newest report with daily snapshot before using historical source.
-                if dt==da:
-                    base={r["symbol"]:r for r in (qa if market=="TWSE" else qb)}
-                    overlap=[r for r in rows if r["symbol"] in base]
-                    if len(overlap)<100 or any(any(r[k]!=base[r["symbol"]][k] for k in ("open","high","low","close","volume")) for r in overlap): raise ValueError("Latest official sources differ; investigate session/units")
+                rows=latest[market] if dt==da else parse_report(get(src),dt,market,allowed[market],src)
                 chosen=[r for r in rows if not symbols or r["symbol"] in symbols]
-                # Keep already validated latest daily rows; old days upsert idempotently.
                 if not dry and dt!=da and chosen: upsert("stock_daily",chosen,"symbol,trading_date",url,key)
                 completed+=1; written+=len(chosen)
                 print(dt,market,len(chosen),"validated" if dry or dt==da else "upserted",flush=True)
