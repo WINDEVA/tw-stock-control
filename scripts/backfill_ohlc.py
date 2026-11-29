@@ -1,0 +1,125 @@
+"""Bounded, restartable official OHLCV history backfill. No adjusted prices."""
+import os, re, json, time, urllib.request, urllib.parse
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+from import_daily import TWSE,TPEX,fetch,quotes,number,upsert
+
+def parse_date(raw):
+    text=str(raw).strip()
+    m=re.fullmatch(r"(\d{3,4})[年/\-](\d{1,2})[月/\-](\d{1,2})日?",text)
+    if m:
+        y,mn,d=map(int,m.groups())
+        return date(y+1911 if y<1911 else y,mn,d).isoformat()
+    if re.fullmatch(r"\d{7,8}",text):
+        y=int(text[:-4]); return date(y+1911 if y<1911 else y,int(text[-4:-2]),int(text[-2:])).isoformat()
+    raise ValueError("Unknown date format")
+
+def get(url):
+    req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"})
+    with urllib.request.urlopen(req,timeout=45) as r: data=json.load(r)
+    if not isinstance(data,dict) or str(data.get("stat","")).lower()!="ok":
+        raise ValueError("Official response not OK")
+    return data
+
+def endpoint(base,**params):
+    return base+"?"+urllib.parse.urlencode(params)
+
+def calendar(anchor,need):
+    month=date.fromisoformat(anchor).replace(day=1)
+    days=set()
+    for _ in range(16):
+        url=endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK",date=month.strftime("%Y%m%d"),response="json")
+        obj=get(url); f=obj["fields"]; di=f.index("日期"); ci=f.index("發行量加權股價指數")
+        for row in obj["data"]:
+            dt=parse_date(row[di])
+            if dt[:7]==month.isoformat()[:7] and dt<=anchor and (number(row[ci]) or 0)>0: days.add(dt)
+        if len(days)>=need: return sorted(days,reverse=True)[:need]
+        month=(month-timedelta(days=1)).replace(day=1)
+        time.sleep(3)
+    raise ValueError("Incomplete official trading calendar")
+
+FIELDS={"TWSE":["證券代號","開盤價","最高價","最低價","收盤價","成交股數","成交金額"],
+        "TPEx":["代號","開盤","最高","最低","收盤","成交股數","成交金額(元)"]}
+def report_dates(obj,table):
+    found=set()
+    for item in (obj,table):
+        for k in ("date","dataDate","title","subtitle"):
+            text=str(item.get(k,""))
+            try: found.add(parse_date(text))
+            except ValueError: pass
+            for m in re.findall(r"\d{3,4}[年/\-]\d{1,2}[月/\-]\d{1,2}日?",text):
+                try: found.add(parse_date(m))
+                except ValueError: pass
+    return found
+
+def parse_report(obj,dt,market,allowed,url):
+    fields=FIELDS[market]; candidates=[t for t in obj.get("tables",[]) if set(fields).issubset(t.get("fields",[]))]
+    if len(candidates)!=1: raise ValueError("Unrecognized/ambiguous OHLC schema "+market)
+    t=candidates[0]
+    if report_dates(obj,t)!={dt}: raise ValueError("Report date missing or mismatched "+market)
+    ix=[t["fields"].index(k) for k in fields]
+    out={}
+    for r in t["data"]:
+        code=str(r[ix[0]]).strip()
+        if code not in allowed: continue
+        o,hi,lo,c=(number(r[i]) for i in ix[1:5])
+        v=number(r[ix[5]],True); turnover=number(r[ix[6]])
+        if any(x is None or x<=0 for x in (o,hi,lo,c)) or not lo<=min(o,c)<=max(o,c)<=hi or v is None or v<0 or turnover is None or turnover<0: continue
+        if code in out: raise ValueError("Duplicate code "+code)
+        out[code]={"symbol":code,"trading_date":dt,"open":o,"high":hi,"low":lo,"close":c,"volume":v,"turnover":turnover,"source_url":url,"retrieved_at":datetime.now(ZoneInfo("UTC")).isoformat()}
+    if len(out)<100: raise ValueError("Insufficient valid market rows "+market)
+    return list(out.values())
+
+def selftest():
+    fields=FIELDS["TWSE"]
+    obj={"stat":"OK","date":"20261127","tables":[{"fields":fields,"data":[[str(1000+i),"100","110","90","105","1000","105000"] for i in range(101)]}]}
+    assert len(parse_report(obj,"2026-11-27","TWSE",{str(1000+i) for i in range(101)},"test"))==101
+    try: parse_report(obj,"2026-11-26","TWSE",set(),"test")
+    except ValueError: pass
+    else: raise AssertionError("wrong date accepted")
+
+def main():
+    selftest()
+    dry=os.getenv("DRY_RUN","1")=="1"
+    count=int(os.getenv("HISTORY_COUNT","20")); offset=int(os.getenv("HISTORY_OFFSET","0"))
+    if not 1<=count<=30 or not 0<=offset<=249 or count+offset>250: raise ValueError("Use 1–30 sessions per batch; offset+count <=250")
+    url=os.getenv("SUPABASE_URL","").rstrip("/"); key=os.getenv("SUPABASE_WRITE_KEY","")
+    if not dry and (not re.fullmatch(r"https://[a-z0-9]+\.supabase\.co",url) or not key): raise ValueError("Missing credentials")
+    ma,qa,da=quotes(fetch(TWSE),TWSE,"TWSE"); mb,qb,db=quotes(fetch(TPEX),TPEX,"TPEx")
+    if da!=db: raise ValueError("Latest market dates differ")
+    anchor=os.getenv("HISTORY_ANCHOR","").strip() or da
+    if parse_date(anchor)!=anchor or anchor>da: raise ValueError("Invalid anchor")
+    days=calendar(anchor,offset+count)[offset:offset+count]
+    if len(days)!=count or (offset==0 and days[0]!=anchor): raise ValueError("Anchor not a verified session")
+    allowed={"TWSE":{r["symbol"] for r in ma},"TPEx":{r["symbol"] for r in mb}}
+    symbols=set(os.getenv("HISTORY_SYMBOLS","").replace(","," ").split())
+    if symbols and not symbols<=allowed["TWSE"]|allowed["TPEx"]: raise ValueError("Unknown selected symbols")
+    print("Anchor:",anchor,"offset:",offset,"days:",days,"selected symbols:",len(symbols),"dry:",dry,flush=True)
+    # Current master is already used by daily import. Ensure FK rows for current securities.
+    if not dry: upsert("stocks",ma+mb,"symbol",url,key)
+    completed=0; failures=[]; written=0
+    for dt in days:
+        sources={"TWSE":endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX",date=dt.replace("-",""),type="ALLBUT0999",response="json"),
+                 "TPEx":endpoint("https://www.tpex.org.tw/www/zh-tw/afterTrading/otc",date=dt.replace("-","/"),type="EW",response="json")}
+        for market,src in sources.items():
+            if symbols and not symbols&allowed[market]: continue
+            try:
+                rows=parse_report(get(src),dt,market,allowed[market],src)
+                # Compare newest report with daily snapshot before using historical source.
+                if dt==da:
+                    base={r["symbol"]:r for r in (qa if market=="TWSE" else qb)}
+                    overlap=[r for r in rows if r["symbol"] in base]
+                    if len(overlap)<100 or any(any(r[k]!=base[r["symbol"]][k] for k in ("open","high","low","close","volume")) for r in overlap): raise ValueError("Latest official sources differ; investigate session/units")
+                chosen=[r for r in rows if not symbols or r["symbol"] in symbols]
+                # Keep already validated latest daily rows; old days upsert idempotently.
+                if not dry and dt!=da and chosen: upsert("stock_daily",chosen,"symbol,trading_date",url,key)
+                completed+=1; written+=len(chosen)
+                print(dt,market,len(chosen),"validated" if dry or dt==da else "upserted",flush=True)
+            except Exception as exc:
+                failures.append(dt+" "+market); print("FAILED",dt,market,type(exc).__name__,str(exc)[:180],flush=True)
+            time.sleep(4)
+    print("Market sessions validated:",completed,"selected rows:",written,"dry:",dry,flush=True)
+    if failures: raise SystemExit("Incomplete batches: "+", ".join(failures))
+    print("Current listed universe only; missing/suspended rows are not zero-filled. Unadjusted OHLC.",flush=True)
+
+if __name__=="__main__": main()
