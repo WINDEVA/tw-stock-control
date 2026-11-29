@@ -1,0 +1,129 @@
+"""Read-only diagnostics for V1.1. No database key or writes."""
+import json, re, time, html, urllib.request, urllib.parse
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from import_daily import TWSE,TPEX,fetch,quotes,number,parse_tpex_flows
+from backfill_ohlc import calendar,parse_date,report_dates
+
+def request(url,as_json=True):
+    req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json" if as_json else "text/html"})
+    with urllib.request.urlopen(req,timeout=40) as r:
+        raw=r.read()
+    return json.loads(raw) if as_json else raw.decode("utf-8",errors="replace")
+
+def url(path,**params):
+    return path+"?"+urllib.parse.urlencode(params)
+
+def clean(x):
+    return re.sub(r"\s+","",html.unescape(re.sub(r"<[^>]+>","",str(x)))).replace("（","(").replace("）",")")
+
+def tables(obj):
+    if not isinstance(obj,dict): return []
+    items=[t for t in obj.get("tables",[]) if isinstance(t,dict)]
+    if isinstance(obj.get("fields"),list) and isinstance(obj.get("data"),list): items.append(obj)
+    return items
+
+def describe(label,obj):
+    if isinstance(obj,list):
+        print(label,"list rows",len(obj),"keys",list(obj[0]) if obj else [],flush=True);return
+    if not isinstance(obj,dict): raise ValueError("Unexpected JSON type")
+    print(label,"status",obj.get("stat"),"keys",list(obj.keys()),flush=True)
+    for i,t in enumerate(tables(obj)):
+        rows=t.get("data",[])
+        print("table",i,"title",str(t.get("title",""))[:160],"dates",sorted(report_dates(obj,t)),"rows",len(rows),"fields",t.get("fields"),flush=True)
+        # Public market data only; no account or key information.
+        for r in rows:
+            if isinstance(r,list) and r and str(r[0]).strip() in {"2330","3264","4908","6488"}:
+                print("public sample",r,flush=True)
+
+def find_ohlc(obj,dt,base):
+    required=["代號","開盤","最高","最低","收盤","成交股數","成交金額(元)"]
+    candidates=[]
+    for t in tables(obj):
+        f=[clean(x) for x in t.get("fields",[])]
+        if all(f.count(x)==1 for x in required): candidates.append((t,f))
+    if len(candidates)!=1: raise ValueError("No unique normalized OTC OHLC table")
+    t,f=candidates[0]
+    if report_dates(obj,t)!={dt}: raise ValueError("Unverified report date")
+    ix=[f.index(k) for k in required]
+    stats={"matched_codes":0,"ohlc_match":0,"volume_equal":0,"volume_lower":0,"volume_higher":0,"volume_multiple_1000":0}
+    for row in t["data"]:
+        code=str(row[ix[0]]).strip()
+        if code not in base: continue
+        vals=[number(row[i]) for i in ix[1:5]]
+        v=number(row[ix[5]],True)
+        if any(x is None for x in vals) or v is None: continue
+        old=base[code];stats["matched_codes"]+=1
+        if vals==[old[k] for k in ("open","high","low","close")]: stats["ohlc_match"]+=1
+        stats["volume_equal"]+=v==old["volume"];stats["volume_lower"]+=v<old["volume"];stats["volume_higher"]+=v>old["volume"];stats["volume_multiple_1000"]+=v%1000==0
+    print("OTC latest vs OpenAPI",stats,flush=True)
+    if stats["matched_codes"]<100 or stats["ohlc_match"]!=stats["matched_codes"]: raise ValueError("Insufficient or inconsistent OHLC comparison")
+    return stats
+
+def margin_table(obj,dt,allowed):
+    # Official grouped header: stock code/name, six margin columns, six short columns, offset, note.
+    expected=["代號","名稱","買進","賣出","現金償還","前日餘額","今日餘額","次一營業日限額","買進","賣出","現券償還","前日餘額","今日餘額","次一營業日限額","資券互抵","註記"]
+    out=[]
+    for t in tables(obj):
+        fields=[clean(x) for x in t.get("fields",[])]
+        if fields!=expected: continue
+        if report_dates(obj,t)!={dt}: raise ValueError("Margin date mismatch")
+        found={}
+        for r in t["data"]:
+            code=str(r[0]).strip()
+            if code not in allowed: continue
+            if code in found: raise ValueError("Duplicate margin code")
+            vals=[number(r[i],True) for i in (5,6,11,12)]
+            if any(v is None or v<0 for v in vals): raise ValueError("Invalid margin balances")
+            found[code]=vals
+        out.append(found)
+    if len(out)!=1 or len(out[0])<100: raise ValueError("Margin header/coverage not yet verified")
+    print("TWSE margin validated",len(out[0]),"rows; reported trading units, latest balance provisional; not written",flush=True)
+    return out[0]
+
+def probe_page(label,page,dt,old):
+    # Read the official report page's form/action instead of guessing endpoint paths.
+    markup=request(page,False)
+    actions=re.findall(r'action\s*:\s*["\']([A-Za-z0-9/_-]+)["\']',markup)
+    forms=re.findall(r'<form\b[^>]*id=["\']tables-form["\'][^>]*>(.*?)</form>',markup,re.S|re.I)
+    print(label,"actions",actions,"form names",[re.findall(r'name=["\']([^"\']+)["\']',f) for f in forms],flush=True)
+    if len(set(actions))!=1 or not forms: raise ValueError("Official form discovery needs review")
+    action=actions[0];form=forms[0]
+    params={"date":dt.replace("-","/"),"response":"json"}
+    names=set(re.findall(r'name=["\']([^"\']+)["\']',form))
+    if "type" in names: params["type"]="Daily" if "sect" in names else "EW"
+    if "sect" in names: params["sect"]="EW"
+    if "id" in names: params["id"]=""
+    if "code" in names: params["code"]=""
+    for day in (dt,old):
+        params["date"]=day.replace("-","/")
+        src=url("https://www.tpex.org.tw/www/zh-tw/"+action,**params)
+        obj=request(src);describe(label+" "+day,obj)
+    print(label,"report schemas captured; manual mapping review required",flush=True)
+
+def main():
+    listed,_,dt=quotes(fetch(TWSE),TWSE,"TWSE")
+    otc,base,od=quotes(fetch(TPEX),TPEX,"TPEx")
+    if dt!=od: raise ValueError("Market date mismatch")
+    days=calendar(dt,2); old=days[1]
+    print("Official sessions",dt,old,flush=True)
+    tasks=[]
+    def ohlc():
+        for d in (dt,old):
+            src=url("https://www.tpex.org.tw/www/zh-tw/afterTrading/otc",date=d.replace("-","/"),type="EW",response="json")
+            obj=request(src);describe("OTC OHLC "+d,obj)
+            if d==dt: find_ohlc(obj,d,{r["symbol"]:r for r in base})
+            time.sleep(3)
+    def margin():
+        src=url("https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN",date=dt.replace("-",""),selectType="ALL",response="json")
+        obj=request(src);describe("TWSE margin",obj);margin_table(obj,dt,{r["symbol"] for r in listed})
+    tasks=[("OTC OHLC",ohlc),("OTC institutional",lambda:probe_page("OTC institutional","https://www.tpex.org.tw/zh-tw/mainboard/trading/major-institutional/3itrade/day.html",dt,old)),("TWSE margin",margin),("OTC margin",lambda:probe_page("OTC margin","https://www.tpex.org.tw/zh-tw/mainboard/trading/margin/balance.html",dt,old))]
+    failures=[]
+    for label,fn in tasks:
+        try: fn()
+        except Exception as e: failures.append(label);print("NEEDS REVIEW",label,type(e).__name__,str(e)[:160],flush=True)
+        time.sleep(3)
+    print("Diagnostics finished; no database writes. Unresolved:",failures,flush=True)
+    if failures: raise SystemExit(1)
+
+if __name__=="__main__":main()
