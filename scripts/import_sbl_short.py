@@ -9,6 +9,12 @@ from import_margin import parse as margin_parse
 
 TW_FIELDS=["代號","名稱","前日餘額","賣出","買進","現券","今日餘額","次一營業日限額","前日餘額","當日賣出","當日還券","當日調整","當日餘額","次一營業日可限額","備註"]
 OT_FIELDS=["股票代號","股票名稱","前日餘額","賣出","買進","現券","當日餘額","限額","前日餘額","當日賣出","當日還券","當日調整數額","當日餘額","次一營業日可借券賣出限額","備註"]
+# Reviewed exception: exact published row on first suspension day of 00662 1:5 split.
+# Corporate action confirmed; accounting treatment remains unexplained. Never insert this row.
+REVIEWED_EXCEPTION = ("2026-11-11","TWSE","00662",273000,0,0,0,0,"V!")
+REVIEW_SOURCE = "https://www.twse.com.tw/zh/ETFortune/announcement?company=A00010&date=20261112&fund=00662&seq=1&type=value"
+def reviewed_exception(e):
+    return (e["date"],e["market"],e["symbol"],e["previous"],e["sold"],e["returned"],e["adjustment"],e["reported_balance"],e["note"].strip())==REVIEWED_EXCEPTION
 def parse(obj,dt,market,allowed,src,diagnostic=False):
     if not isinstance(obj,dict) or str(obj.get("stat","")).lower()!="ok": raise ValueError("Official report unavailable")
     fields=TW_FIELDS if market=="TWSE" else OT_FIELDS
@@ -34,7 +40,9 @@ def parse(obj,dt,market,allowed,src,diagnostic=False):
             evidence={"date":dt,"market":market,"symbol":code,"previous":p,"sold":sold,"returned":ret,"adjustment":adj,"reported_balance":bal,"computed_balance":p+sold-ret+adj,"note":str(r[-1]),"source":src}
             print("SBL QUARANTINE",evidence,flush=True)
             anomalies.append(evidence)
-            if not diagnostic: raise ValueError("SBL identity mismatch "+code)
+            if reviewed_exception(evidence):
+                print("REVIEWED CORPORATE ACTION GAP",code,dt,REVIEW_SOURCE,flush=True)
+            elif not diagnostic: raise ValueError("SBL identity mismatch "+code)
             continue
         out[code]={"symbol":code,"trading_date":dt,"previous_balance_shares":p,"sold_shares":sold,"returned_shares":ret,"adjustment_shares":adj,"balance_shares":bal,"source_url":src,"retrieved_at":datetime.now(ZoneInfo("UTC")).isoformat()}
     if len(out)<100: raise ValueError("Insufficient SBL rows "+market)
@@ -75,12 +83,25 @@ def main():
             result.extend(data.values())
             time.sleep(3)
     print("Validated SBL sessions",len(days),"rows",len(result),"dry",dry,"quarantined",len(quarantined),flush=True)
-    if quarantined:
-        print("DIAGNOSTIC ONLY: anomalies require review; formal writes still blocked. No numbers altered.",flush=True)
+    unresolved=[e for e in quarantined if not reviewed_exception(e)]
+    if unresolved:
+        print("Unreviewed anomalies require review; writes blocked.",len(unresolved),flush=True)
         raise SystemExit(1)
+    if quarantined:
+        print("REVIEWED GAPS EXCLUDED",len(quarantined),"No numbers altered; these dates are missing, not zero.",flush=True)
     if not dry:
         upsert("stocks",a+b,"symbol",url,key)
         upsert("sbl_short_daily",result,"symbol,trading_date",url,key)
         print("SBL rows written",len(result),flush=True)
 
-if __name__=="__main__":main()
+def selftest():
+    e=dict(zip(("date","market","symbol","previous","sold","returned","adjustment","reported_balance","note"),REVIEWED_EXCEPTION))
+    assert reviewed_exception(e)
+    for k in e:
+        wrong=dict(e)
+        wrong[k]=str(e[k])+"x" if isinstance(e[k],str) else e[k]+1
+        assert not reviewed_exception(wrong),k
+    print("Exact exception selftest passed; changed dates/values/flags remain blocked.",flush=True)
+if __name__=="__main__":
+    selftest()
+    main()
