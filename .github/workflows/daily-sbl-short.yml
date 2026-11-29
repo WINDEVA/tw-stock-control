@@ -1,0 +1,30 @@
+name: Official late borrowed-share short sale update
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate only (no database write)
+        type: boolean
+        default: true
+  schedule:
+    - cron: '5 15 * * 1-5'
+permissions:
+  contents: read
+concurrency:
+  group: official-daily-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate and import latest borrowed-share short sales
+        env:
+          SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+          SBL_COUNT: '1'
+        run: python3 scripts/import_sbl_short.py
