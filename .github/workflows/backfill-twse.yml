@@ -1,0 +1,27 @@
+name: TWSE institutional history backfill
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate only (no database write)
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: official-daily-import
+  cancel-in-progress: false
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Backfill last 20 TWSE sessions
+        env:
+          SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: python3 scripts/backfill_twse_flows.py
