@@ -1,0 +1,39 @@
+name: V1.1 margin balance validation
+on:
+  workflow_dispatch:
+    inputs:
+      sessions:
+        description: Trading sessions (1-20)
+        type: string
+        default: '2'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/import_margin.py'
+      - '.github/workflows/margin-validation.yml'
+permissions:
+  contents: read
+concurrency:
+  group: official-daily-import
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate official margin balances without database write
+        env:
+          DRY_RUN: '1'
+          MARGIN_COUNT: ${{ inputs.sessions || '2' }}
+        run: python3 -m py_compile scripts/import_margin.py && python3 scripts/import_margin.py
+      - name: Validate OTC historical OHLCV without database write
+        if: always()
+        env:
+          DRY_RUN: '1'
+          HISTORY_MARKET: TPEx
+          HISTORY_COUNT: '2'
+          HISTORY_OFFSET: '0'
+        run: python3 scripts/backfill_ohlc.py
