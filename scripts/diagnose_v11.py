@@ -1,15 +1,27 @@
 """Read-only diagnostics for V1.1. No database key or writes."""
-import json, re, time, html, urllib.request, urllib.parse
+import json, re, time, html, urllib.request, urllib.parse, urllib.error
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from import_daily import TWSE,TPEX,fetch,quotes,number,parse_tpex_flows
 from backfill_ohlc import calendar,parse_date,report_dates
 
+def retry(fn,label):
+    for attempt in range(3):
+        try: return fn()
+        except (urllib.error.URLError,TimeoutError) as exc:
+            status=getattr(exc,"code",None)
+            if status is not None and status not in (408,429,500,502,503,504,520,521,522,523,524): raise
+            print("Source retry",label,"attempt",attempt+1,"HTTP",status or type(exc).__name__,flush=True)
+            if attempt==2: raise
+            time.sleep(5*(attempt+1))
+
 def request(url,as_json=True):
-    req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json" if as_json else "text/html"})
-    with urllib.request.urlopen(req,timeout=40) as r:
-        raw=r.read()
-    return json.loads(raw) if as_json else raw.decode("utf-8",errors="replace")
+    def read():
+        req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json" if as_json else "text/html"})
+        with urllib.request.urlopen(req,timeout=25) as r:
+            raw=r.read()
+        return json.loads(raw) if as_json else raw.decode("utf-8",errors="replace")
+    return retry(read,urllib.parse.urlsplit(url).path)
 
 def url(path,**params):
     return path+"?"+urllib.parse.urlencode(params)
@@ -102,26 +114,44 @@ def probe_page(label,page,dt,old):
     print(label,"report schemas captured; manual mapping review required",flush=True)
 
 def main():
-    listed,_,dt=quotes(fetch(TWSE),TWSE,"TWSE")
-    otc,base,od=quotes(fetch(TPEX),TPEX,"TPEx")
-    if dt!=od: raise ValueError("Market date mismatch")
-    days=calendar(dt,2); old=days[1]
-    print("Official sessions",dt,old,flush=True)
-    tasks=[]
+    failures=[]
+    listed,base,dt,od=[],[],None,None
+    def run(label,fn):
+        try: return fn()
+        except Exception as e:
+            failures.append(label);print("NEEDS REVIEW",label,type(e).__name__,str(e)[:160],flush=True)
+            return None
+    a=run("TWSE daily baseline",lambda:quotes(retry(lambda:fetch(TWSE),"TWSE daily"),TWSE,"TWSE"))
+    if a: listed,_,dt=a
+    b=run("TPEx daily baseline",lambda:quotes(retry(lambda:fetch(TPEX),"TPEx daily"),TPEX,"TPEx"))
+    if b: _,base,od=b
+    if dt and od and dt!=od:
+        failures.append("Market dates differ");print("NEEDS REVIEW market dates differ",dt,od,flush=True)
+    # Use an independently verified completed session, never invent today's close.
+    anchor=dt or od
+    if not anchor:
+        raise SystemExit("Neither official daily baseline available; no session verified")
+    days=run("Official calendar",lambda:retry(lambda:calendar(anchor,2),"TWSE calendar"))
+    if not days or len(days)!=2 or days[0]!=anchor:
+        raise SystemExit("No verified two-session calendar")
+    old=days[1]
+    print("Official sessions",anchor,old,flush=True)
     def ohlc():
-        for d in (dt,old):
+        for d in (anchor,old):
             src=url("https://www.tpex.org.tw/www/zh-tw/afterTrading/otc",date=d.replace("-","/"),type="EW",response="json")
             obj=request(src);describe("OTC OHLC "+d,obj)
-            if d==dt: find_ohlc(obj,d,{r["symbol"]:r for r in base})
+            if d==anchor:
+                if base and od==anchor: run("OTC OHLC cross-check",lambda:find_ohlc(obj,d,{r["symbol"]:r for r in base}))
+                else: print("OTC OHLC cross-check deferred: no matching daily baseline",flush=True)
             time.sleep(3)
     def margin():
-        src=url("https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN",date=dt.replace("-",""),selectType="ALL",response="json")
-        obj=request(src);describe("TWSE margin",obj);margin_table(obj,dt,{r["symbol"] for r in listed})
-    tasks=[("OTC OHLC",ohlc),("OTC institutional",lambda:probe_page("OTC institutional","https://www.tpex.org.tw/zh-tw/mainboard/trading/major-institutional/3itrade/day.html",dt,old)),("TWSE margin",margin),("OTC margin",lambda:probe_page("OTC margin","https://www.tpex.org.tw/zh-tw/mainboard/trading/margin/balance.html",dt,old))]
-    failures=[]
+        src=url("https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN",date=anchor.replace("-",""),selectType="ALL",response="json")
+        obj=request(src);describe("TWSE margin",obj)
+        if listed and dt==anchor: margin_table(obj,anchor,{r["symbol"] for r in listed})
+        else: print("TWSE margin cross-check deferred: no matching baseline",flush=True)
+    tasks=[("OTC OHLC",ohlc),("OTC institutional",lambda:probe_page("OTC institutional","https://www.tpex.org.tw/zh-tw/mainboard/trading/major-institutional/3itrade/day.html",anchor,old)),("TWSE margin",margin),("OTC margin",lambda:probe_page("OTC margin","https://www.tpex.org.tw/zh-tw/mainboard/trading/margin/balance.html",anchor,old))]
     for label,fn in tasks:
-        try: fn()
-        except Exception as e: failures.append(label);print("NEEDS REVIEW",label,type(e).__name__,str(e)[:160],flush=True)
+        run(label,fn)
         time.sleep(3)
     print("Diagnostics finished; no database writes. Unresolved:",failures,flush=True)
     if failures: raise SystemExit(1)
