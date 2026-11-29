@@ -1,0 +1,23 @@
+name: V1.1 lending and short sale source discovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/diagnose_sbl.py'
+      - '.github/workflows/diagnose-sbl.yml'
+permissions:
+  contents: read
+concurrency:
+  group: official-daily-import
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify official report dates and field layout without writes
+        run: python3 -m py_compile scripts/diagnose_sbl.py && python3 scripts/diagnose_sbl.py
