@@ -6,9 +6,17 @@ on:
         description: Validate only (no database write)
         type: boolean
         default: true
+      market:
+        description: Market to validate or import
+        type: choice
+        options:
+          - TWSE
+          - TPEx
+          - both
+        default: TWSE
       sessions:
         description: Sessions in this batch (1-30)
-        default: '20'
+        default: '2'
         type: string
       offset:
         description: Skip recent sessions (0-249)
@@ -40,6 +48,7 @@ jobs:
           SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
           SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          HISTORY_MARKET: ${{ inputs.market }}
           HISTORY_COUNT: ${{ inputs.sessions }}
           HISTORY_OFFSET: ${{ inputs.offset }}
           HISTORY_ANCHOR: ${{ inputs.anchor }}
