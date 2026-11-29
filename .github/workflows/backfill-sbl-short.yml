@@ -1,0 +1,42 @@
+name: V1.1 borrowed-share short sale history
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate only (no database write)
+        type: boolean
+        default: true
+      sessions:
+        description: Trading sessions (1-20)
+        type: string
+        default: '20'
+      anchor:
+        description: Fixed latest session YYYY-MM-DD (blank = latest)
+        type: string
+        default: ''
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/import_sbl_short.py'
+      - '.github/workflows/backfill-sbl-short.yml'
+permissions:
+  contents: read
+concurrency:
+  group: official-daily-import
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate or backfill borrowed-share short sale data
+        env:
+          SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: ${{ github.event_name == 'push' && '1' || inputs.dry_run && '1' || '0' }}
+          SBL_COUNT: ${{ inputs.sessions || '2' }}
+          SBL_ANCHOR: ${{ inputs.anchor || '' }}
+        run: python3 -m py_compile scripts/import_sbl_short.py && python3 scripts/import_sbl_short.py
