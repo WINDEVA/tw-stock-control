@@ -53,7 +53,7 @@ def report_dates(obj,table):
     return found
 
 def parse_report(obj,dt,market,allowed,url):
-    fields=FIELDS[market]; candidates=[t for t in obj.get("tables",[]) if set(fields).issubset(t.get("fields",[]))]
+    fields=FIELDS[market]; candidates=[t for t in obj.get("tables",[]) if set(fields).issubset(t.get("fields",[])) and (market!="TPEx" or t.get("title")=="上櫃股票行情")]
     if len(candidates)!=1:
         print("Schema diagnostic",market,"top-level keys",list(obj.keys()),"table fields",[t.get("fields",[]) for t in obj.get("tables",[])],"top-level fields",obj.get("fields",[]),flush=True)
         raise ValueError("Unrecognized/ambiguous OHLC schema "+market)
@@ -76,6 +76,8 @@ def selftest():
     fields=FIELDS["TWSE"]
     obj={"stat":"OK","date":"20261127","tables":[{"fields":fields,"data":[[str(1000+i),"100","110","90","105","1000","105000"] for i in range(101)]}]}
     assert len(parse_report(obj,"2026-11-27","TWSE",{str(1000+i) for i in range(101)},"test"))==101
+    otc={"stat":"ok","date":"2026/11/27","tables":[{"title":"上櫃股票行情","fields":FIELDS["TPEx"],"data":obj["tables"][0]["data"]},{"title":"管理股票","fields":FIELDS["TPEx"],"data":[]}]}
+    assert len(parse_report(otc,"2026-11-27","TPEx",{str(1000+i) for i in range(101)},"test"))==101
     try: parse_report(obj,"2026-11-26","TWSE",set(),"test")
     except ValueError: pass
     else: raise AssertionError("wrong date accepted")
@@ -99,7 +101,7 @@ def main():
     print("Anchor:",anchor,"offset:",offset,"days:",days,"selected symbols:",len(symbols),"dry:",dry,flush=True)
     def sources(dt):
         return {"TWSE":endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX",date=dt.replace("-",""),type="ALLBUT0999",response="json"),
-                "TPEx":endpoint("https://www.tpex.org.tw/www/zh-tw/afterTrading/otc",date=dt.replace("-","/"),type="EW",response="json")}
+                "TPEx":endpoint("https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes",date=dt.replace("-","/"),response="json")}
     market_filter=os.getenv("HISTORY_MARKET","TWSE")
     if market_filter not in ("TWSE","TPEx","both"): raise ValueError("Unknown market selection")
     selected_markets=[m for m in allowed if (market_filter=="both" or m==market_filter) and (not symbols or symbols&allowed[m])]
@@ -113,7 +115,7 @@ def main():
         base={r["symbol"]:r for r in (qa if market=="TWSE" else qb)}
         overlap=[r for r in rows if r["symbol"] in base]
         mismatches=[r["symbol"] for r in overlap if any(r[k]!=base[r["symbol"]][k] for k in ("open","high","low","close","volume"))]
-        if len(overlap)<100 or mismatches:
+        if len(overlap)<100 or len(overlap)<len(base)*0.98 or mismatches:
             raise ValueError("Preflight "+market+" daily sources differ; mismatched symbols "+str(mismatches[:10])+"; no writes")
         latest[market]=rows
         print("Preflight",market,"matching OHLCV",len(overlap),flush=True)
