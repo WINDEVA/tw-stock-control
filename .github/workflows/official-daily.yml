@@ -16,7 +16,7 @@ concurrency:
 jobs:
   import:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -27,3 +27,11 @@ jobs:
           SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
         run: python3 scripts/import_daily.py
+      - name: Validate and import current margin balances
+        if: ${{ !cancelled() }}
+        env:
+          SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+          MARGIN_COUNT: '1'
+        run: python3 scripts/import_margin.py
