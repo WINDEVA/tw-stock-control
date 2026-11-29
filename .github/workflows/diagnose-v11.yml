@@ -1,6 +1,10 @@
 name: V1.1 official source diagnostics
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/diagnose_v11.py'
 permissions:
   contents: read
 concurrency:
