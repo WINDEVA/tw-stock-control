@@ -95,9 +95,9 @@ def margin_table(obj,dt,allowed):
 
 def probe_page(label,page,dt,old):
     markup=request(page,False)
-    actions=re.findall(r'action\s*:\s*["']([A-Za-z0-9/_-]+)["']',markup)
-    forms=re.findall(r'<form\b[^>]*id=["']tables-form["'][^>]*>(.*?)</form>',markup,re.S|re.I)
-    print(label,"actions",actions,"form names",[re.findall(r'name=["']([^"']+)["']',f) for f in forms],flush=True)
+    actions=re.findall(r'''action\s*:\s*["']([A-Za-z0-9/_-]+)["']''',markup)
+    forms=re.findall(r'''<form\b[^>]*id=["']tables-form["'][^>]*>(.*?)</form>''',markup,re.S|re.I)
+    print(label,"actions",actions,"form names",[re.findall(r'''name=["']([^"']+)["']''',f) for f in forms],flush=True)
     if len(set(actions))!=1 or not forms: raise ValueError("Official form discovery needs review")
     action=actions[0];form=forms[0]
     # Discover actual published select/input values instead of guessing EW/Daily.
