@@ -109,6 +109,61 @@ def upsert(table,rows,conflict,url,key):
         except urllib.error.HTTPError as e:
             raise RuntimeError("Database write failed "+table+" HTTP "+str(e.code)) from None
 
+def fetch_object(url):
+    with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"}),timeout=45) as r:
+        data=json.load(r)
+    if not isinstance(data,dict) or data.get("stat")!="OK":
+        raise ValueError("Official report not available")
+    return data
+
+def institutional_row(code, dt, vals, source):
+    f,t,d,total=(number(x,True) for x in vals)
+    if None in (f,t,d,total) or f+t+d!=total:
+        raise ValueError("Invalid institutional components: "+code)
+    return {"symbol":code,"trading_date":dt,"foreign_net_shares":f,"trust_net_shares":t,"dealer_net_shares":d,"source_url":source,"retrieved_at":datetime.now(ZoneInfo("UTC")).isoformat()}
+
+def parse_twse_flows(payload,dt,allowed,source):
+    if day(payload.get("date"))!=dt: raise ValueError("T86 date mismatch")
+    fields=payload["fields"]
+    names=["證券代號","外陸資買賣超股數(不含外資自營商)","投信買賣超股數","自營商買賣超股數","三大法人買賣超股數"]
+    ix=[fields.index(k) for k in names]
+    out={}
+    for row in payload["data"]:
+        code=str(row[ix[0]]).strip()
+        if code not in allowed: continue
+        if code in out: raise ValueError("Duplicate T86 code")
+        out[code]=institutional_row(code,dt,[row[i] for i in ix[1:]],source)
+    if len(out)<100: raise ValueError("Too few valid TWSE flow rows")
+    return list(out.values())
+
+def parse_tpex_flows(payload,dt,allowed,source):
+    keys=["Foreign Investors include Mainland Area Investors (Foreign Dealers excluded)-Difference","SecuritiesInvestmentTrustCompanies-Difference","Dealers-Difference","TotalDifference"]
+    if {day(row["Date"]) for row in payload}!={dt}: raise ValueError("TPEx flow date mismatch")
+    out={}
+    for row in payload:
+        code=str(row["SecuritiesCompanyCode"]).strip()
+        if code not in allowed: continue
+        if code in out: raise ValueError("Duplicate TPEx flow code")
+        out[code]=institutional_row(code,dt,[row[k] for k in keys],source)
+    if len(out)<100: raise ValueError("Too few valid TPEx flow rows")
+    return list(out.values())
+
+def import_institutional(dt,listed,otc,url,key,dry):
+    t86="https://www.twse.com.tw/rwd/zh/fund/T86?"+urllib.parse.urlencode({"date":dt.replace("-",""),"selectType":"ALLBUT0999","response":"json"})
+    tpex="https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading"
+    tasks=[("TWSE",lambda:parse_twse_flows(fetch_object(t86),dt,{r["symbol"] for r in listed},t86)),
+           ("TPEx",lambda:parse_tpex_flows(fetch(tpex),dt,{r["symbol"] for r in otc},tpex))]
+    errors=[]
+    for market,load in tasks:
+        try:
+            rows=load()
+            print(market,"institutional shares:",len(rows),"date:",dt)
+            if not dry: upsert("institutional_flows",rows,"symbol,trading_date",url,key)
+        except Exception as e:
+            print(market,"institutional import failed:",type(e).__name__,str(e)[:180])
+            errors.append(market)
+    if errors: raise SystemExit("Institutional sources incomplete: "+",".join(errors)+"; validated closing data unaffected.")
+
 def main():
     url=os.getenv("SUPABASE_URL","").rstrip("/")
     key=os.getenv("SUPABASE_WRITE_KEY","")
@@ -124,12 +179,16 @@ def main():
     check_reference_levels()
     levels=reference_levels(b+d)
     print("Reference pivot rows:",len(levels),"(not validated support/resistance)")
-    if dry: return
+    if dry:
+        import_institutional(d1,a,c,url,key,True)
+        return
     upsert("stocks",a+c,"symbol",url,key)
     upsert("stock_daily",b+d,"symbol,trading_date",url,key)
     upsert("market_daily",idx,"instrument,trading_date,session",url,key)
     upsert("price_levels",levels,"symbol,trading_date,level_type",url,key)
-    print("Import complete. Existing date/symbol rows upserted, not duplicated.")
+    print("Closing and pivot import complete. Existing rows upserted.")
+    import_institutional(d1,a,c,url,key,False)
+    print("Institutional import complete.")
 
 if __name__=="__main__":
     main()
