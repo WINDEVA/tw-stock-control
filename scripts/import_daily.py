@@ -69,6 +69,34 @@ def index_rows(raw):
     if not rows: raise ValueError("No valid index records")
     return sorted(rows,key=lambda r:r["trading_date"])[-1:]
 
+def reference_levels(quotes):
+    """Classic previous-session pivots. Reference only, not validated support.
+    trading_date records the input session, not a predicted next session.
+    Values are mathematical references, not exchange tick-rounded orders.
+    """
+    result=[]
+    for row in quotes:
+        h,l,c=(Decimal(str(row[k])) for k in ("high","low","close"))
+        if h<=l or not l<=c<=h or not row["volume"]: continue
+        p=(h+l+c)/3
+        levels={"R1":2*p-l,"R2":p+h-l,"S1":2*p-h,"S2":p-h+l}
+        if not levels["R2"]>=levels["R1"]>=c>=levels["S1"]>=levels["S2"]: raise ValueError("Pivot ordering error")
+        for kind,price in levels.items():
+            price=price.quantize(Decimal("0.0001"))
+            if price<=0: continue
+            result.append({"symbol":row["symbol"],"trading_date":row["trading_date"],"level_type":kind,
+                "low_price":float(price),"high_price":float(price),
+                "method":"前一已完成交易日 HLC 樞軸參考（未驗證；非下單價）",
+                "evidence":{"version":"pivot-reference-v1","basis_date":row["trading_date"],"high":float(h),"low":float(l),"close":float(c),"pivot":float(p),"historical_confirmation":False,"intended_use":"next-session reference only","tick_rounded":False},
+                "source_url":row["source_url"],"calculated_at":datetime.now(ZoneInfo("UTC")).isoformat()})
+    return result
+
+def check_reference_levels():
+    sample={"symbol":"TEST","trading_date":"2000-01-01","high":110,"low":90,"close":100,"volume":1,"source_url":TWSE}
+    actual={r["level_type"]:r["low_price"] for r in reference_levels([sample])}
+    if actual!={"R1":110.0,"R2":120.0,"S1":90.0,"S2":80.0}: raise AssertionError("Reference test failed")
+    if reference_levels([{**sample,"high":100,"low":100}]): raise AssertionError("Flat range must be excluded")
+
 def upsert(table,rows,conflict,url,key):
     for i in range(0,len(rows),200):
         body=json.dumps(rows[i:i+200],ensure_ascii=False,allow_nan=False).encode()
@@ -93,10 +121,14 @@ def main():
     if d1!=d2 or idx[0]["trading_date"]!=d1: raise SystemExit("Source dates differ; no writes performed. Retry after official updates.")
     if set(r["symbol"] for r in a)&set(r["symbol"] for r in c): raise SystemExit("Overlapping securities; no writes performed")
     print("Official source date:",d1,"TWSE:",len(b),"TPEx:",len(d),"Index:",len(idx))
+    check_reference_levels()
+    levels=reference_levels(b+d)
+    print("Reference pivot rows:",len(levels),"(not validated support/resistance)")
     if dry: return
     upsert("stocks",a+c,"symbol",url,key)
     upsert("stock_daily",b+d,"symbol,trading_date",url,key)
     upsert("market_daily",idx,"instrument,trading_date,session",url,key)
+    upsert("price_levels",levels,"symbol,trading_date,level_type",url,key)
     print("Import complete. Existing date/symbol rows upserted, not duplicated.")
 
 if __name__=="__main__":
