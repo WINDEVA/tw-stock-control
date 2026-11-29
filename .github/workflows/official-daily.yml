@@ -1,0 +1,29 @@
+name: Official daily closing data
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate sources only (no database write)
+        type: boolean
+        default: true
+  schedule:
+    - cron: '23 13 * * 1-5'
+permissions:
+  contents: read
+concurrency:
+  group: official-daily-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate and import
+        env:
+          SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+        run: python3 scripts/import_daily.py
