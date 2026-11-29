@@ -94,23 +94,43 @@ def margin_table(obj,dt,allowed):
     return out[0]
 
 def probe_page(label,page,dt,old):
-    # Read the official report page's form/action instead of guessing endpoint paths.
     markup=request(page,False)
-    actions=re.findall(r'action\s*:\s*["\']([A-Za-z0-9/_-]+)["\']',markup)
-    forms=re.findall(r'<form\b[^>]*id=["\']tables-form["\'][^>]*>(.*?)</form>',markup,re.S|re.I)
-    print(label,"actions",actions,"form names",[re.findall(r'name=["\']([^"\']+)["\']',f) for f in forms],flush=True)
+    actions=re.findall(r'action\s*:\s*["']([A-Za-z0-9/_-]+)["']',markup)
+    forms=re.findall(r'<form\b[^>]*id=["']tables-form["'][^>]*>(.*?)</form>',markup,re.S|re.I)
+    print(label,"actions",actions,"form names",[re.findall(r'name=["']([^"']+)["']',f) for f in forms],flush=True)
     if len(set(actions))!=1 or not forms: raise ValueError("Official form discovery needs review")
     action=actions[0];form=forms[0]
+    # Discover actual published select/input values instead of guessing EW/Daily.
     params={"date":dt.replace("-","/"),"response":"json"}
-    names=set(re.findall(r'name=["\']([^"\']+)["\']',form))
-    if "type" in names: params["type"]="Daily" if "sect" in names else "EW"
-    if "sect" in names: params["sect"]="EW"
-    if "id" in names: params["id"]=""
-    if "code" in names: params["code"]=""
+    for attrs,body in re.findall(r'<select\b([^>]*)>(.*?)</select>',form,re.S|re.I):
+        m=re.search(r'\bname=["\']([^"\']+)["\']',attrs)
+        if not m: continue
+        options=[]
+        for oa,ob in re.findall(r'<option\b([^>]*)>(.*?)</option>',body,re.S|re.I):
+            v=re.search(r'\bvalue=["\']([^"\']*)["\']',oa)
+            if v: options.append((v.group(1),clean(ob),bool(re.search(r'\bselected\b',oa))))
+        print(label,"select",m.group(1),"options",options,flush=True)
+        if m.group(1) in ("type","cate","sect"):
+            selected=[v for v,t,sel in options if sel and v]
+            full=[v for v,t,sel in options if v and ("全部" in t or t in ("日報表","日報","每日","全市場","所有"))]
+            values=full or selected or [v for v,t,sel in options if v]
+            if values: params[m.group(1)]=values[0]
+    for attrs in re.findall(r'<input\b([^>]*)>',form,re.I):
+        name=re.search(r'\bname=["\']([^"\']+)["\']',attrs)
+        val=re.search(r'\bvalue=["\']([^"\']*)["\']',attrs)
+        typ=re.search(r'\btype=["\']([^"\']+)["\']',attrs)
+        if not name or name.group(1) in params: continue
+        if name.group(1) in ("type","cate","sect","id","code"):
+            if typ and typ.group(1)=="radio" and not re.search(r'\bchecked\b',attrs): continue
+            params[name.group(1)]=val.group(1) if val else ""
     for day in (dt,old):
         params["date"]=day.replace("-","/")
         src=url("https://www.tpex.org.tw/www/zh-tw/"+action,**params)
+        print(label,"parameters",params,flush=True)
         obj=request(src);describe(label+" "+day,obj)
+        if not isinstance(obj,dict) or str(obj.get("stat","")).lower()!="ok" or not tables(obj):
+            raise ValueError("Report unavailable or invalid parameters")
+        time.sleep(3)
     print(label,"report schemas captured; manual mapping review required",flush=True)
 
 def main():
@@ -149,7 +169,7 @@ def main():
         obj=request(src);describe("TWSE margin",obj)
         if listed and dt==anchor: margin_table(obj,anchor,{r["symbol"] for r in listed})
         else: print("TWSE margin cross-check deferred: no matching baseline",flush=True)
-    tasks=[("OTC OHLC",ohlc),("OTC institutional",lambda:probe_page("OTC institutional","https://www.tpex.org.tw/zh-tw/mainboard/trading/major-institutional/3itrade/day.html",anchor,old)),("TWSE margin",margin),("OTC margin",lambda:probe_page("OTC margin","https://www.tpex.org.tw/zh-tw/mainboard/trading/margin/balance.html",anchor,old))]
+    tasks=[("OTC OHLC",ohlc),("OTC all-session OHLC",lambda:probe_page("OTC all-session OHLC","https://www.tpex.org.tw/zh-tw/mainboard/trading/info/pricing.html",anchor,old)),("OTC institutional",lambda:probe_page("OTC institutional","https://www.tpex.org.tw/zh-tw/mainboard/trading/major-institutional/3itrade/day.html",anchor,old)),("TWSE margin",margin),("OTC margin",lambda:probe_page("OTC margin","https://www.tpex.org.tw/zh-tw/mainboard/trading/margin-trading/transactions.html",anchor,old))]
     for label,fn in tasks:
         run(label,fn)
         time.sleep(3)
