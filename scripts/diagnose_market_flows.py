@@ -1,5 +1,6 @@
 """Read-only market-wide institutional monetary-flow report discovery."""
 import time,json
+import diagnose_v11 as discovery
 from import_daily import TWSE,TPEX,fetch,quotes
 from backfill_ohlc import calendar,endpoint,report_dates
 from diagnose_v11 import request,retry,describe,tables,probe_page
@@ -25,6 +26,15 @@ def main():
             failed.append("TWSE "+d);print("NEEDS REVIEW",str(e)[:160],flush=True)
         time.sleep(3)
     try:
+        # Keep original schema diagnostics, additionally print small monetary tables in full.
+        def describe_monetary(label,obj):
+            describe(label,obj)
+            for t in tables(obj):
+                rows=t.get("data",[])
+                if 3<=len(rows)<=30:
+                    print("TPEx metadata",json.dumps({k:v for k,v in t.items() if k!="data"},ensure_ascii=False)[:12000],flush=True)
+                    print("TPEx monetary rows",json.dumps(rows,ensure_ascii=False)[:12000],flush=True)
+        discovery.describe=describe_monetary
         # Discover published form action, input names and options.
         probe_page("TPEx market monetary flow","https://www.tpex.org.tw/zh-tw/mainboard/trading/major-institutional/summary/day.html",dt,days[1])
     except Exception as e:
