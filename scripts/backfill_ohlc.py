@@ -54,7 +54,9 @@ def report_dates(obj,table):
 
 def parse_report(obj,dt,market,allowed,url):
     fields=FIELDS[market]; candidates=[t for t in obj.get("tables",[]) if set(fields).issubset(t.get("fields",[]))]
-    if len(candidates)!=1: raise ValueError("Unrecognized/ambiguous OHLC schema "+market)
+    if len(candidates)!=1:
+        print("Schema diagnostic",market,"top-level keys",list(obj.keys()),"table fields",[t.get("fields",[]) for t in obj.get("tables",[])],"top-level fields",obj.get("fields",[]),flush=True)
+        raise ValueError("Unrecognized/ambiguous OHLC schema "+market)
     t=candidates[0]
     if report_dates(obj,t)!={dt}: raise ValueError("Report date missing or mismatched "+market)
     ix=[t["fields"].index(k) for k in fields]
@@ -98,7 +100,11 @@ def main():
     def sources(dt):
         return {"TWSE":endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX",date=dt.replace("-",""),type="ALLBUT0999",response="json"),
                 "TPEx":endpoint("https://www.tpex.org.tw/www/zh-tw/afterTrading/otc",date=dt.replace("-","/"),type="EW",response="json")}
-    selected_markets=[m for m in allowed if not symbols or symbols&allowed[m]]
+    market_filter=os.getenv("HISTORY_MARKET","TWSE")
+    if market_filter not in ("TWSE","TPEx","both"): raise ValueError("Unknown market selection")
+    selected_markets=[m for m in allowed if (market_filter=="both" or m==market_filter) and (not symbols or symbols&allowed[m])]
+    if not selected_markets: raise ValueError("No selected symbols in selected market")
+    if symbols and not symbols<=set().union(*(allowed[m] for m in selected_markets)): raise ValueError("Selected symbols do not match market")
     # Preflight both selected feeds on the latest completed date before ANY writes.
     latest={}
     for market in selected_markets:
