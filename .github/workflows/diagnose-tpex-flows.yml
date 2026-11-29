@@ -1,0 +1,23 @@
+name: V1.1 OTC institutional history discovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/diagnose_tpex_flows.py'
+      - '.github/workflows/diagnose-tpex-flows.yml'
+permissions:
+  contents: read
+concurrency:
+  group: official-daily-import
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Discover official historical flow schema (no writes)
+        run: python3 -m py_compile scripts/diagnose_tpex_flows.py && python3 scripts/diagnose_tpex_flows.py
