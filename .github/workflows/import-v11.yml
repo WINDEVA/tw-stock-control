@@ -1,0 +1,51 @@
+name: V1.1 official history and margin import
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate only (no database write)
+        type: boolean
+        default: true
+      anchor:
+        description: Fixed latest session YYYY-MM-DD
+        type: string
+        required: true
+        default: '2026-11-27'
+      ohlc_sessions:
+        description: OTC historical sessions (1-30)
+        type: string
+        default: '30'
+      margin_sessions:
+        description: Listed and OTC margin sessions (1-20)
+        type: string
+        default: '20'
+permissions:
+  contents: read
+concurrency:
+  group: official-daily-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
+      SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+      DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Import listed and OTC margin balances (reported lots)
+        env:
+          MARGIN_ANCHOR: ${{ inputs.anchor }}
+          MARGIN_COUNT: ${{ inputs.margin_sessions }}
+        run: python3 scripts/import_margin.py
+      - name: Backfill comprehensive OTC daily quotes
+        if: ${{ !cancelled() }}
+        env:
+          HISTORY_MARKET: TPEx
+          HISTORY_COUNT: ${{ inputs.ohlc_sessions }}
+          HISTORY_OFFSET: '0'
+          HISTORY_ANCHOR: ${{ inputs.anchor }}
+        run: python3 scripts/backfill_ohlc.py
