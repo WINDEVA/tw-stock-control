@@ -48,9 +48,13 @@ def main():
     _,_,dt=quotes(retry(lambda:fetch(TWSE),"TWSE quotes"),TWSE,"TWSE")
     _,_,od=quotes(retry(lambda:fetch(TPEX),"TPEx quotes"),TPEX,"TPEx")
     if dt!=od: raise ValueError("Market dates differ")
-    days=calendar(dt,2)
-    if len(days)!=2 or days[0]!=dt: raise ValueError("Calendar mismatch")
-    failed=[]
+    anchor="2026-11-27"
+    if anchor>dt: raise ValueError("Historical anchor not yet available")
+    days=calendar(anchor,20)
+    if len(days)!=20 or days[0]!=anchor: raise ValueError("Calendar mismatch")
+    # Probe known failed day first, then finish all other dates without writes.
+    days=["2026-11-13"]+[d for d in days if d!="2026-11-13"]
+    failed=[]; validated=0
     for d in days:
         ds=d.replace("-","")
         tasks=[("TWSE",None,endpoint("https://www.twse.com.tw/rwd/zh/fund/BFI82U",date=ds,dayDate=ds,type="day",response="json")),
@@ -60,6 +64,7 @@ def main():
             try:
                 obj=request(src)
                 result=parse(obj,d,market,prod)
+                validated+=1
                 print("MONETARY VALIDATED",d,market,"prod",prod,json.dumps(result,ensure_ascii=False),"unit TWD",src,flush=True)
             except Exception as e:
                 failed.append((d,market,prod))
@@ -67,10 +72,18 @@ def main():
                 if "obj" in locals() and isinstance(obj,dict):
                     for t in tables(obj):
                         print("Report metadata",json.dumps({k:v for k,v in t.items() if k!="data"},ensure_ascii=False)[:10000],flush=True)
+                        raw=t.get("data",[])
+                        if len(raw)<=30:
+                            print("OFFICIAL RAW MONETARY ROWS",d,market,prod,json.dumps(raw,ensure_ascii=False),flush=True)
+                            for row in raw:
+                                if len(row)!=4: continue
+                                vals=[number(x,True) for x in row[1:]]
+                                if None not in vals:
+                                    print("ROW RESIDUAL",str(row[0]).strip(),"buy-minus-sell-minus-net",vals[0]-vals[1]-vals[2],flush=True)
             finally:
                 obj=None
             time.sleep(3)
-    print("Read-only validation complete; unresolved",failed,"No database writes",flush=True)
+    print("Read-only validation complete; validated",validated,"of",len(days)*3,"unresolved",failed,"No database writes",flush=True)
     if failed: raise SystemExit(1)
 
 if __name__=="__main__":main()
