@@ -24,11 +24,11 @@ React 18 ES modules / GitHub Pages / Supabase Data API. 無需本機編譯。此
 
 ## V1.1.5 公司行動與價格還原｜設計與驗收（2026-11-30）
 
-狀態：官方報表入口已確認；歷史 API 的回傳欄位、日期範圍、完整性尚待實測。尚未建表或寫入因子，不得宣稱已完成還原。先完成正在執行的 120 交易日 OHLC 回補與驗收。
+狀態（2026-12-01）：120 交易日 OHLC 回補已通過市場日期覆蓋及基本 OHLCV 驗收；官方公司行動歷史 API 候選端點已列入唯讀診斷。尚未建表或寫入因子，不得宣稱已完成還原。
 
 官方來源：
 - TWSE 除權除息計算結果：https://www.twse.com.tw/zh/announcement/ex-right/twt49u.html
-- TPEx 除權除息歷史：https://www.tpex.org.tw/zh-tw/announce/market/ex/cal/historical.html
+- TPEx 除權除息歷史：https://www.tpex.org.tw/zh-tw/announce/market/ex/cal.html
 - TWSE ETF 分割反分割：https://www.twse.com.tw/zh/announcement/split/twtcau.html
 - TPEx ETF 分割：https://www.tpex.org.tw/zh-tw/announce/market/etf-split/reference.html
 - TPEx ETF 反分割：https://www.tpex.org.tw/zh-tw/announce/market/etf-rev-split/reference.html
@@ -42,3 +42,15 @@ React 18 ES modules / GitHub Pages / Supabase Data API. 無需本機編譯。此
 - 實際成交價、交易成本、當日支撐壓力及原始成交量維持原始價格與股數；不得用價格因子直接還原成交量。還原價僅用於連續性分析及指標計算，圖表清楚標註原始/還原；缺漏期間不可顯示為完整還原。
 - 回測只採截至決策時點已生效且已知的公司行動，保留版本，不可用未來事件調整早期交易條件。
 - 驗收：官方日期/欄位/單位與期間逐一確認；原始前收比對；測試一般除息、分割（00662 的 2026-11-17 恢復交易是候選核對案例）、減資、現增、多事件、停牌、異常及無事件；事件數、缺口、因子連乘及最新原始收盤一致性可重現；未完成覆蓋時暫不啟用還原指標/選股訊號。先唯讀診斷，再決定是否新增資料表與排程；不建立額外定時通知。
+
+### V1.1.4 驗收紀錄（2026-11-30）
+- GitHub 正式最後補漏成功：run 46408754965，五個 TWSE 交易日共 6,524 筆。
+- Supabase 實查固定區間 2026-06-04 至 2026-11-27：TWSE 158,014 筆 / 120 日 / 1,340 代號；TPEx 114,594 筆 / 120 日 / 1,008 代號；兩市場共有 120 日、無日期集合差異；基本 OHLCV 檢查無異常。
+- 資料庫當時 108 MB、stock_daily 60 MB、合計 272,608 筆。這是市場日期覆蓋，不代表每一檔都有 120 日或存續偏誤已解決；2026-11-30 日更另驗收。
+
+### V1.1.5 診斷流程（2026-12-01）
+- scripts/diagnose_corporate_actions.py 與 .github/workflows/diagnose-corporate-actions.yml：唯讀官方報表探測，無資料庫金鑰、無寫入，修改診斷程式時自動執行，也可手動執行。
+- 普通除權息先測 2026 年 7 月與 11 月不同範圍，核對欄名、日期區間、前收、參考價、類型、同日重複及缺漏。TWSE 另以 2026-11-24 單日報表與月區間比對，已知官方案例 00930 前收 20.18、參考價 19.43。
+- 特殊事件先輸出表頭與樣本，包含上市 ETF 分割與減資、上櫃 ETF 分割／反分割與減資；端點參數未經執行確認。面額變更來源仍待查。空報表不得視為已證實無事件。
+- TWSE 官方普通除權息報表排除部分併案減資，且無收盤價時可能採替代價。現增參考價與減除股利參考價及開盤基準可能不同，不可混用。
+- 診斷通過僅證明已查樣本可解析；全期間覆蓋、原始前收價核對、特殊事件、因子、資料表及前端均待驗收。未取得完整資料前禁止以還原後指標作正式交易訊號。
