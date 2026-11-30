@@ -7,13 +7,14 @@ on:
         type: boolean
         default: true
       start_batch:
-        description: Start from batch (1 = all; 2 or 3 = resume)
+        description: Start from batch (repair = two missing dates then batch 3)
         type: choice
         options:
           - '1'
           - '2'
           - '3'
-        default: '1'
+          - 'repair'
+        default: 'repair'
 permissions:
   contents: read
 concurrency:
@@ -46,6 +47,22 @@ jobs:
         env:
           HISTORY_MARKET: both
           HISTORY_OFFSET: '60'
+        run: python3 scripts/backfill_ohlc.py
+      - name: Repair missing TWSE 2026-08-21 only
+        if: inputs.start_batch == 'repair'
+        env:
+          HISTORY_MARKET: TWSE
+          HISTORY_ANCHOR: '2026-08-21'
+          HISTORY_COUNT: '1'
+          HISTORY_OFFSET: '0'
+        run: python3 scripts/backfill_ohlc.py
+      - name: Repair missing TPEx 2026-08-07 only
+        if: inputs.start_batch == 'repair'
+        env:
+          HISTORY_MARKET: TPEx
+          HISTORY_ANCHOR: '2026-08-07'
+          HISTORY_COUNT: '1'
+          HISTORY_OFFSET: '0'
         run: python3 scripts/backfill_ohlc.py
       - name: Batch 3 - listed and OTC sessions 91 to 120
         env:
