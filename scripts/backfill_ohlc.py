@@ -1,5 +1,6 @@
 """Bounded, restartable official OHLCV history backfill. No adjusted prices."""
-import os, re, json, time, urllib.request, urllib.parse
+import os, re, json, time, urllib.request, urllib.parse, urllib.error, http.client
+from unittest.mock import patch
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from import_daily import TWSE,TPEX,fetch,quotes,number,upsert
@@ -14,12 +15,29 @@ def parse_date(raw):
         y=int(text[:-4]); return date(y+1911 if y<1911 else y,int(text[-4:-2]),int(text[-2:])).isoformat()
     raise ValueError("Unknown date format")
 
-def get(url):
+def retry_source(operation, label):
+    # Retry only transient transport failures; never relax date/schema checks.
+    for attempt in range(3):
+        try:
+            return operation()
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead, http.client.RemoteDisconnected) as exc:
+            if isinstance(exc,urllib.error.HTTPError) and exc.code not in (408,429) and not 500<=exc.code<=599:
+                raise
+            if attempt==2:
+                raise
+            delay=(10,25)[attempt]
+            print("SOURCE RETRY",label,"attempt",attempt+2,"of 3",type(exc).__name__,"HTTP",getattr(exc,"code","-"),flush=True)
+            time.sleep(delay)
+
+def get_once(url):
     req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"})
     with urllib.request.urlopen(req,timeout=45) as r: data=json.load(r)
     if not isinstance(data,dict) or str(data.get("stat","")).lower()!="ok":
         raise ValueError("Official response not OK")
     return data
+
+def get(url):
+    return retry_source(lambda:get_once(url),url)
 
 def endpoint(base,**params):
     return base+"?"+urllib.parse.urlencode(params)
@@ -73,6 +91,23 @@ def parse_report(obj,dt,market,allowed,url):
     return list(out.values())
 
 def selftest():
+    with patch("time.sleep"):
+        calls=[]
+        def transient():
+            calls.append(1)
+            if len(calls)==1: raise TimeoutError("test")
+            if len(calls)==2: raise urllib.error.HTTPError("https://example.invalid",520,"test",None,None)
+            return "ok"
+        assert retry_source(transient,"selftest")== "ok" and len(calls)==3
+        for error,expected in [(ValueError("schema"),1),(urllib.error.HTTPError("https://example.invalid",404,"test",None,None),1),(TimeoutError("persistent"),3)]:
+            calls.clear()
+            def fail():
+                calls.append(1)
+                raise error
+            try: retry_source(fail,"selftest")
+            except type(error): assert len(calls)==expected
+            else: raise AssertionError("Failure swallowed")
+    print("Source retry selftest passed",flush=True)
     fields=FIELDS["TWSE"]
     obj={"stat":"OK","date":"20261127","tables":[{"fields":fields,"data":[[str(1000+i),"100","110","90","105","1000","105000"] for i in range(101)]}]}
     assert len(parse_report(obj,"2026-11-27","TWSE",{str(1000+i) for i in range(101)},"test"))==101
@@ -89,7 +124,7 @@ def main():
     if not 1<=count<=30 or not 0<=offset<=249 or count+offset>250: raise ValueError("Use 1–30 sessions per batch; offset+count <=250")
     url=os.getenv("SUPABASE_URL","").rstrip("/"); key=os.getenv("SUPABASE_WRITE_KEY","")
     if not dry and (not re.fullmatch(r"https://[a-z0-9]+\.supabase\.co",url) or not key): raise ValueError("Missing credentials")
-    ma,qa,da=quotes(fetch(TWSE),TWSE,"TWSE"); mb,qb,db=quotes(fetch(TPEX),TPEX,"TPEx")
+    ma,qa,da=quotes(retry_source(lambda:fetch(TWSE),"TWSE latest"),TWSE,"TWSE"); mb,qb,db=quotes(retry_source(lambda:fetch(TPEX),"TPEx latest"),TPEX,"TPEx")
     if da!=db: raise ValueError("Latest market dates differ")
     anchor=os.getenv("HISTORY_ANCHOR","").strip() or da
     if parse_date(anchor)!=anchor or anchor>da: raise ValueError("Invalid anchor")
