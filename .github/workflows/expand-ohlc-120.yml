@@ -1,5 +1,10 @@
 name: V1.1 expand listed and OTC history to 120 sessions
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/backfill_ohlc.py'
+      - '.github/workflows/expand-ohlc-120.yml'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -21,7 +26,18 @@ concurrency:
   group: official-daily-import
   cancel-in-progress: false
 jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Offline validation and retry tests (no database access)
+        run: python3 -c 'import sys; sys.path.insert(0,"scripts"); from backfill_ohlc import selftest; selftest()'
   backfill:
+    if: github.event_name == 'workflow_dispatch'
+    needs: selftest
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
