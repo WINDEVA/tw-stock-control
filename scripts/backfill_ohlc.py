@@ -15,23 +15,33 @@ def parse_date(raw):
         y=int(text[:-4]); return date(y+1911 if y<1911 else y,int(text[-4:-2]),int(text[-2:])).isoformat()
     raise ValueError("Unknown date format")
 
+class NonJSONResponse(ValueError):
+    """Official response could not be decoded as JSON; never use as market data."""
+
 def retry_source(operation, label):
-    # Retry only transient transport failures; never relax date/schema checks.
+    # Retry transient transport/non-JSON responses; never relax date/schema checks.
     for attempt in range(3):
         try:
             return operation()
-        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead, http.client.RemoteDisconnected) as exc:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead, http.client.RemoteDisconnected, NonJSONResponse) as exc:
             if isinstance(exc,urllib.error.HTTPError) and exc.code not in (408,429) and not 500<=exc.code<=599:
                 raise
             if attempt==2:
                 raise
-            delay=(10,25)[attempt]
+            delay=(15,45)[attempt]
             print("SOURCE RETRY",label,"attempt",attempt+2,"of 3",type(exc).__name__,"HTTP",getattr(exc,"code","-"),flush=True)
             time.sleep(delay)
 
 def get_once(url):
     req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"})
-    with urllib.request.urlopen(req,timeout=45) as r: data=json.load(r)
+    with urllib.request.urlopen(req,timeout=45) as r:
+        raw=r.read()
+        content_type=r.headers.get_content_type()
+        try:
+            data=json.loads(raw)
+        except (json.JSONDecodeError,UnicodeDecodeError) as exc:
+            print("NON_JSON official response",url,"content_type",content_type,"bytes",len(raw),"html_like",raw.lstrip().startswith(b"<"),flush=True)
+            raise NonJSONResponse("Official response is not valid JSON") from exc
     if not isinstance(data,dict) or str(data.get("stat","")).lower()!="ok":
         raise ValueError("Official response not OK")
     return data
@@ -105,7 +115,24 @@ def resolve_anchor(requested, dates):
         raise ValueError("Invalid anchor for selected market dates")
     return anchor
 
+def select_history_days(all_days, anchor, count, offset, requested):
+    if len(all_days)!=offset+count or all_days[0]!=anchor:
+        raise ValueError("Anchor not a verified session")
+    window=all_days[offset:offset+count]
+    if not requested:
+        return window
+    dates=requested.replace(","," ").split()
+    if len(dates)!=len(set(dates)) or not dates or not set(dates)<=set(window):
+        raise ValueError("Explicit history dates must be unique verified sessions in requested window")
+    return [dt for dt in window if dt in dates]
+
 def selftest():
+    assert select_history_days(["2026-11-27","2026-11-26","2026-11-25"],"2026-11-27",3,0,"2026-11-25,2026-11-27")==["2026-11-27","2026-11-25"]
+    for bad in ("2026-11-24","2026-11-25,2026-11-25"):
+        try: select_history_days(["2026-11-27","2026-11-26","2026-11-25"],"2026-11-27",3,0,bad)
+        except ValueError: pass
+        else: raise AssertionError("Invalid explicit dates accepted")
+    print("Explicit history dates selftest passed",flush=True)
     assert selected_feed_markets("TWSE")==["TWSE"]
     assert selected_feed_markets("TPEx")==["TPEx"]
     assert selected_feed_markets("both")==["TWSE","TPEx"]
@@ -126,7 +153,7 @@ def selftest():
             if len(calls)==2: raise urllib.error.HTTPError("https://example.invalid",520,"test",None,None)
             return "ok"
         assert retry_source(transient,"selftest")== "ok" and len(calls)==3
-        for error,expected in [(ValueError("schema"),1),(urllib.error.HTTPError("https://example.invalid",404,"test",None,None),1),(TimeoutError("persistent"),3)]:
+        for error,expected in [(NonJSONResponse("invalid JSON"),3),(ValueError("schema"),1),(urllib.error.HTTPError("https://example.invalid",404,"test",None,None),1),(TimeoutError("persistent"),3)]:
             calls.clear()
             def fail():
                 calls.append(1)
@@ -162,9 +189,12 @@ def main():
     dates={market:values[2] for market,values in snapshots.items()}
     anchor=resolve_anchor(os.getenv("HISTORY_ANCHOR","").strip(),dates)
     all_days=calendar(anchor,offset+count)
-    if len(all_days)!=offset+count or all_days[0]!=anchor:
-        raise ValueError("Anchor not a verified session")
-    days=all_days[offset:offset+count]
+    requested=os.getenv("HISTORY_DATES","").strip()
+    days=select_history_days(all_days,anchor,count,offset,requested)
+    if requested and market_filter=="both":
+        raise ValueError("Explicit date repair must specify one market")
+    if requested and any(dt==dates[market_filter] for dt in days):
+        raise ValueError("Explicit repair must target historical dates, not latest closing snapshot")
     allowed={market:{r["symbol"] for r in values[0]} for market,values in snapshots.items()}
     if len(allowed)==2 and allowed["TWSE"]&allowed["TPEx"]:
         raise ValueError("Market snapshots have overlapping security codes; retry with synchronized market membership")
@@ -205,7 +235,7 @@ def main():
                 print(dt,market,len(chosen),"validated" if dry or is_latest else "upserted",flush=True)
             except Exception as exc:
                 failures.append(dt+" "+market); print("FAILED",dt,market,type(exc).__name__,str(exc)[:180],flush=True)
-            time.sleep(4)
+            time.sleep(12 if requested else 4)
     print("Market sessions validated:",completed,"selected rows:",written,"dry:",dry,flush=True)
     if failures: raise SystemExit("Incomplete batches: "+", ".join(failures))
     print("Current listed universe only; missing/suspended rows are not zero-filled. Unadjusted OHLC.",flush=True)
