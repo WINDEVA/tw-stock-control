@@ -90,7 +90,34 @@ def parse_report(obj,dt,market,allowed,url):
     if len(out)<100: raise ValueError("Insufficient valid market rows "+market)
     return list(out.values())
 
+def selected_feed_markets(market_filter):
+    if market_filter not in ("TWSE","TPEx","both"):
+        raise ValueError("Unknown market selection")
+    return ["TWSE","TPEx"] if market_filter=="both" else [market_filter]
+
+def resolve_anchor(requested, dates):
+    if not dates:
+        raise ValueError("No selected market dates")
+    if not requested and len(set(dates.values()))!=1:
+        raise ValueError("Latest market dates differ; specify a fixed historical anchor")
+    anchor=requested or min(dates.values())
+    if parse_date(anchor)!=anchor or any(anchor>dt for dt in dates.values()):
+        raise ValueError("Invalid anchor for selected market dates")
+    return anchor
+
 def selftest():
+    assert selected_feed_markets("TWSE")==["TWSE"]
+    assert selected_feed_markets("TPEx")==["TPEx"]
+    assert selected_feed_markets("both")==["TWSE","TPEx"]
+    staggered={"TWSE":"2026-11-30","TPEx":"2026-11-27"}
+    assert resolve_anchor("2026-11-27",staggered)=="2026-11-27"
+    assert resolve_anchor("2026-08-21",{"TWSE":"2026-11-30"})=="2026-08-21"
+    assert resolve_anchor("",{"TPEx":"2026-11-27"})=="2026-11-27"
+    for invalid in ("","2026-11-30","2026-12-01","2026/11/27"):
+        try: resolve_anchor(invalid,staggered)
+        except ValueError: pass
+        else: raise AssertionError("Unsafe anchor accepted")
+    print("Independent market anchor selftest passed",flush=True)
     with patch("time.sleep"):
         calls=[]
         def transient():
@@ -124,48 +151,58 @@ def main():
     if not 1<=count<=30 or not 0<=offset<=249 or count+offset>250: raise ValueError("Use 1–30 sessions per batch; offset+count <=250")
     url=os.getenv("SUPABASE_URL","").rstrip("/"); key=os.getenv("SUPABASE_WRITE_KEY","")
     if not dry and (not re.fullmatch(r"https://[a-z0-9]+\.supabase\.co",url) or not key): raise ValueError("Missing credentials")
-    ma,qa,da=quotes(retry_source(lambda:fetch(TWSE),"TWSE latest"),TWSE,"TWSE"); mb,qb,db=quotes(retry_source(lambda:fetch(TPEX),"TPEx latest"),TPEX,"TPEx")
-    if da!=db: raise ValueError("Latest market dates differ")
-    anchor=os.getenv("HISTORY_ANCHOR","").strip() or da
-    if parse_date(anchor)!=anchor or anchor>da: raise ValueError("Invalid anchor")
-    days=calendar(anchor,offset+count)[offset:offset+count]
-    if len(days)!=count or (offset==0 and days[0]!=anchor): raise ValueError("Anchor not a verified session")
-    allowed={"TWSE":{r["symbol"] for r in ma},"TPEx":{r["symbol"] for r in mb}}
+    market_filter=os.getenv("HISTORY_MARKET","TWSE")
+    feeds={"TWSE":TWSE,"TPEx":TPEX}
+    snapshots={}
+    # A single-market repair must not depend on the other market's availability.
+    for market in selected_feed_markets(market_filter):
+        feed=feeds[market]
+        snapshots[market]=quotes(retry_source(lambda:fetch(feed),market+" latest"),feed,market)
+        print("Latest completed source",market,snapshots[market][2],flush=True)
+    dates={market:values[2] for market,values in snapshots.items()}
+    anchor=resolve_anchor(os.getenv("HISTORY_ANCHOR","").strip(),dates)
+    all_days=calendar(anchor,offset+count)
+    if len(all_days)!=offset+count or all_days[0]!=anchor:
+        raise ValueError("Anchor not a verified session")
+    days=all_days[offset:offset+count]
+    allowed={market:{r["symbol"] for r in values[0]} for market,values in snapshots.items()}
+    if len(allowed)==2 and allowed["TWSE"]&allowed["TPEx"]:
+        raise ValueError("Market snapshots have overlapping security codes; retry with synchronized market membership")
     symbols=set(os.getenv("HISTORY_SYMBOLS","").replace(","," ").split())
-    if symbols and not symbols<=allowed["TWSE"]|allowed["TPEx"]: raise ValueError("Unknown selected symbols")
+    if symbols and not symbols<=set().union(*allowed.values()): raise ValueError("Unknown selected symbols")
     print("Anchor:",anchor,"offset:",offset,"days:",days,"selected symbols:",len(symbols),"dry:",dry,flush=True)
     def sources(dt):
         return {"TWSE":endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX",date=dt.replace("-",""),type="ALLBUT0999",response="json"),
                 "TPEx":endpoint("https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes",date=dt.replace("-","/"),response="json")}
-    market_filter=os.getenv("HISTORY_MARKET","TWSE")
-    if market_filter not in ("TWSE","TPEx","both"): raise ValueError("Unknown market selection")
-    selected_markets=[m for m in allowed if (market_filter=="both" or m==market_filter) and (not symbols or symbols&allowed[m])]
+    selected_markets=[m for m in allowed if not symbols or symbols&allowed[m]]
     if not selected_markets: raise ValueError("No selected symbols in selected market")
     if symbols and not symbols<=set().union(*(allowed[m] for m in selected_markets)): raise ValueError("Selected symbols do not match market")
     # Preflight both selected feeds on the latest completed date before ANY writes.
     latest={}
     for market in selected_markets:
-        src=sources(da)[market]
-        rows=parse_report(get(src),da,market,allowed[market],src)
-        base={r["symbol"]:r for r in (qa if market=="TWSE" else qb)}
+        market_day=dates[market]
+        src=sources(market_day)[market]
+        rows=parse_report(get(src),market_day,market,allowed[market],src)
+        base={r["symbol"]:r for r in snapshots[market][1]}
         overlap=[r for r in rows if r["symbol"] in base]
         mismatches=[r["symbol"] for r in overlap if any(r[k]!=base[r["symbol"]][k] for k in ("open","high","low","close","volume"))]
         if len(overlap)<100 or len(overlap)<len(base)*0.98 or mismatches:
             raise ValueError("Preflight "+market+" daily sources differ; mismatched symbols "+str(mismatches[:10])+"; no writes")
         latest[market]=rows
-        print("Preflight",market,"matching OHLCV",len(overlap),flush=True)
+        print("Preflight",market,market_day,"matching OHLCV",len(overlap),flush=True)
         time.sleep(4)
-    if not dry: upsert("stocks",ma+mb,"symbol",url,key)
+    if not dry: upsert("stocks",[r for market in selected_markets for r in snapshots[market][0]],"symbol",url,key)
     completed=0; failures=[]; written=0
     for dt in days:
         for market in selected_markets:
             src=sources(dt)[market]
             try:
-                rows=latest[market] if dt==da else parse_report(get(src),dt,market,allowed[market],src)
+                is_latest=dt==dates[market]
+                rows=latest[market] if is_latest else parse_report(get(src),dt,market,allowed[market],src)
                 chosen=[r for r in rows if not symbols or r["symbol"] in symbols]
-                if not dry and dt!=da and chosen: upsert("stock_daily",chosen,"symbol,trading_date",url,key)
+                if not dry and not is_latest and chosen: upsert("stock_daily",chosen,"symbol,trading_date",url,key)
                 completed+=1; written+=len(chosen)
-                print(dt,market,len(chosen),"validated" if dry or dt==da else "upserted",flush=True)
+                print(dt,market,len(chosen),"validated" if dry or is_latest else "upserted",flush=True)
             except Exception as exc:
                 failures.append(dt+" "+market); print("FAILED",dt,market,type(exc).__name__,str(exc)[:180],flush=True)
             time.sleep(4)
