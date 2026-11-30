@@ -9,6 +9,23 @@ OT_FIELDS=["單位名稱","買進金額(元)","賣出金額(元)","買賣超(元
 TW_NAMES=["自營商(自行買賣)","自營商(避險)","投信","外資及陸資(不含外資自營商)","外資自營商","合計"]
 OT_NAMES=["外資及陸資合計","外資及陸資(不含自營商)","外資自營商","投信","自營商合計","自營商(自行買賣)","自營商(避險)","三大法人合計*"]
 
+# Exact reviewed official report snapshot (run 46341510515).
+# Published net amounts add up exactly; three buy-minus-sell residuals are +1 TWD.
+# Cause not confirmed. No value is changed; any changed row or date remains subject
+# to the original strict accounting check.
+REVIEWED_MONETARY_ROWS=dict(zip(OT_NAMES,[
+    (68831751870,65807633799,3024118071),
+    (68831751870,65807633799,3024118071),
+    (0,0,0),
+    (3451688568,4341540723,-889852155),
+    (7969830583,7589194500,380636082),
+    (2295681700,1652710124,642971576),
+    (5674148883,5936484376,-262335494),
+    (80253271021,77738369022,2514901998),
+]))
+def reviewed_monetary(dt,market,prod,rows):
+    return (dt,market,prod)==("2026-11-13","TPEx","0") and rows==REVIEWED_MONETARY_ROWS
+
 def sumrows(*rows):
     return tuple(sum(x[i] for x in rows) for i in range(3))
 
@@ -31,10 +48,14 @@ def parse(obj,dt,market,prod=None):
         if len(r)!=4: raise ValueError("Malformed monetary row")
         name=str(r[0]).strip()
         v=tuple(number(x,True) for x in r[1:])
-        if name in rows or None in v or min(v[:2])<0 or v[0]-v[1]!=v[2]: raise ValueError("Invalid monetary row "+name)
+        if name in rows or None in v or min(v[:2])<0: raise ValueError("Invalid monetary row "+name)
         rows[name]=v
     names=TW_NAMES if market=="TWSE" else OT_NAMES
     if set(rows)!=set(names): raise ValueError("Unexpected category names "+str(list(rows)))
+    bad={name:v[0]-v[1]-v[2] for name,v in rows.items() if v[0]-v[1]!=v[2]}
+    if bad:
+        if not reviewed_monetary(dt,market,prod,rows): raise ValueError("Unreviewed monetary residuals "+str(bad))
+        print("REVIEWED MONETARY RESIDUAL",dt,market,prod,bad,"Published net values preserved; cause unconfirmed.",flush=True)
     if market=="TWSE":
         f,t,d,total=rows[names[3]],rows[names[2]],sumrows(rows[names[0]],rows[names[1]]),rows[names[5]]
     else:
@@ -86,4 +107,23 @@ def main():
     print("Read-only validation complete; validated",validated,"of",len(days)*3,"unresolved",failed,"No database writes",flush=True)
     if failed: raise SystemExit(1)
 
-if __name__=="__main__":main()
+def selftest():
+    snapshot=REVIEWED_MONETARY_ROWS.copy()
+    assert reviewed_monetary("2026-11-13","TPEx","0",snapshot)
+    assert not reviewed_monetary("2026-11-12","TPEx","0",snapshot)
+    assert not reviewed_monetary("2026-11-13","TPEx","1",snapshot)
+    for name in snapshot:
+        changed=snapshot.copy()
+        a,b,c=changed[name]
+        changed[name]=(a+1,b,c)
+        assert not reviewed_monetary("2026-11-13","TPEx","0",changed)
+    obj={"stat":"ok","date":"2026/11/13","tables":[{"date":"115/11/13","prod":"0","subtitle":"上櫃有價證券","fields":OT_FIELDS,"data":[[k,*v] for k,v in snapshot.items()]}]}
+    assert parse(obj,"2026-11-13","TPEx","0")["total_net"]==2514901998
+    obj["tables"][0]["data"][0][1]+=1
+    try: parse(obj,"2026-11-13","TPEx","0")
+    except ValueError: pass
+    else: raise AssertionError("Changed report was accepted")
+    print("Exact monetary exception selftest passed.",flush=True)
+if __name__=="__main__":
+    selftest()
+    main()
