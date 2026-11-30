@@ -1,0 +1,20 @@
+name: V1.1.5 corporate action source diagnostics
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/diagnose_corporate_actions.py'
+      - '.github/workflows/diagnose-corporate-actions.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify official report schemas and date range samples (no database writes)
+        run: python3 scripts/diagnose_corporate_actions.py
