@@ -12,14 +12,19 @@ on:
         type: boolean
         default: true
       start_batch:
-        description: Start from batch (repair = two missing dates then batch 3)
+        description: Start mode (final-five = only remaining TWSE dates)
         type: choice
         options:
           - '1'
           - '2'
           - '3'
           - 'repair'
-        default: 'repair'
+          - 'final-five'
+        default: 'final-five'
+      missing_dates:
+        description: Remaining TWSE dates (subset of five known gaps; only final-five mode)
+        type: string
+        default: '2026-07-17,2026-06-22,2026-06-18,2026-06-17,2026-06-16'
 permissions:
   contents: read
 concurrency:
@@ -81,7 +86,17 @@ jobs:
           HISTORY_OFFSET: '0'
         run: python3 scripts/backfill_ohlc.py
       - name: Batch 3 - listed and OTC sessions 91 to 120
+        if: inputs.start_batch != 'final-five'
         env:
           HISTORY_MARKET: both
           HISTORY_OFFSET: '90'
         run: python3 scripts/backfill_ohlc.py
+      - name: Repair only remaining listed dates
+        if: inputs.start_batch == 'final-five'
+        env:
+          HISTORY_MARKET: TWSE
+          HISTORY_OFFSET: '90'
+          HISTORY_DATES: ${{ inputs.missing_dates }}
+        run: |
+          python3 -c 'import os; d=os.environ["HISTORY_DATES"].replace(","," ").split(); allowed={"2026-07-17","2026-06-22","2026-06-18","2026-06-17","2026-06-16"}; assert d and len(d)==len(set(d)) and set(d)<=allowed, "Only known gap dates allowed"'
+          python3 scripts/backfill_ohlc.py
