@@ -3,8 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'scripts/diagnose_corporate_actions.py'
-      - 'scripts/assemble_corporate_action_evidence.py'
+      - 'scripts/audit_corporate_action_factors.py'
       - '.github/workflows/diagnose-corporate-actions.yml'
   workflow_dispatch:
 permissions:
@@ -21,19 +20,19 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Retrieve previous verified public source snapshots
+      - name: Retrieve verified assembled public source snapshots
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 46565701383 --repo "$GITHUB_REPOSITORY" --name corporate-action-window-diagnostics --dir prior-full
-          gh run download 46573229605 --repo "$GITHUB_REPOSITORY" --name twse-monthly-corporate-action-repair --dir prior-month
-      - name: Repair July only and assemble verified snapshots (no database writes)
-        run: python3 scripts/assemble_corporate_action_evidence.py
-      - name: Preserve public report diagnostics for review
+        run: gh run download 46575455069 --repo "$GITHUB_REPOSITORY" --name corporate-action-assembled-evidence --dir assembled
+      - name: Compare candidate factors against existing raw closes (GET only)
+        env:
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+        run: python3 scripts/audit_corporate_action_factors.py
+      - name: Preserve candidate audit (not production factors)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: corporate-action-assembled-evidence
-          path: corporate-action-diagnostics/
+          name: corporate-action-factor-audit
+          path: corporate-action-factor-audit/
           retention-days: 30
           if-no-files-found: warn
