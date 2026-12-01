@@ -51,7 +51,17 @@ def main():
     for name,expected in FULL_HASHES.items():
         obj=saved(full,name+".json",expected,out)
         url=url_for(name,START,END)
-        add(name,name,extract(name,obj,url),{"source_url":url,"sha256":expected,"retrieved_at":fs["statuses"][name]["retrieved_at"],"evidence_run":46565701383})
+        meta={"source_url":url,"sha256":expected,"retrieved_at":fs["statuses"][name]["retrieved_at"],"evidence_run":46565701383}
+        try:
+            add(name,name,extract(name,obj,url),meta)
+        except Exception as exc:
+            if name!="TWSE_face":
+                raise
+            # Face report metadata may use a different range schema. Retain
+            # its exact hashed snapshot but do not infer range coverage.
+            statuses[name]={**meta,"status":"range_schema_unverified","error":type(exc).__name__+": "+str(exc)[:200]}
+            print("FACE RANGE DIAGNOSTIC",json.dumps({k:v for k,v in obj.items() if k not in ("data","tables","notes","formula","fields")},ensure_ascii=False)[:1800],flush=True)
+            print("FACE SCHEMA",[(t.get("title"),t.get("fields"),len(t.get("data",[]))) for t in __import__("diagnose_corporate_actions").tables(obj)],flush=True)
     for start,end in WINDOWS:
         key=start[:7]
         if key not in MONTH_HASHES:
