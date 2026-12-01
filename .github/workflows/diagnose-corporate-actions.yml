@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'scripts/audit_corporate_action_factors.py'
+      - 'scripts/refine_corporate_action_audit.py'
       - '.github/workflows/diagnose-corporate-actions.yml'
   workflow_dispatch:
 permissions:
@@ -20,19 +20,19 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Retrieve verified assembled public source snapshots
+      - name: Retrieve existing factor audit and retained OTC face-value report
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 46575455069 --repo "$GITHUB_REPOSITORY" --name corporate-action-assembled-evidence --dir assembled
-      - name: Compare candidate factors against existing raw closes (GET only)
+        run: gh run download 46578089376 --repo "$GITHUB_REPOSITORY" --name corporate-action-factor-audit --dir prior-factor-audit
+      - name: Review quarantined events and OTC face-value rows only (GET only)
         env:
           SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
-        run: python3 scripts/audit_corporate_action_factors.py
+        run: python3 scripts/refine_corporate_action_audit.py
       - name: Preserve candidate audit (not production factors)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: corporate-action-factor-audit
-          path: corporate-action-factor-audit/
+          name: corporate-action-refined-audit
+          path: corporate-action-refined-audit/
           retention-days: 30
           if-no-files-found: warn
