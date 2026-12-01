@@ -16,17 +16,17 @@ SPECIAL = {
     "TPEx_reduction": ("恢復買賣日期","股票代號","最後交易日之收盤價格","減資恢復買賣開始日參考價格"),
 }
 EXPECTED = {"TWSE_ex": (425,60), "TPEx_ex": (318,64)}
-def range_echo(name,obj):
+def range_echo(name,obj,start=START,end=END):
     if name.startswith("TPEx"):
         a,b=str(obj.get("date","")).split("~")
     else:
         a=obj.get("strDate",obj.get("startDate",""))
         b=obj.get("endDate","")
-    if (parse_date(a),parse_date(b))!=(START,END):
+    if (parse_date(a),parse_date(b))!=(start,end):
         raise ValueError("Official response range does not match requested range")
 
-def extract(name,obj,url):
-    range_echo(name,obj)
+def extract(name,obj,url,start=START,end=END):
+    range_echo(name,obj,start,end)
     ts=tables(obj)
     if name.endswith("_ex"):
         matches=[(t,schema_map(t["fields"])) for t in ts]
@@ -48,7 +48,7 @@ def extract(name,obj,url):
         if len(r)!=len(t["fields"]):
             raise ValueError("Field count mismatch")
         dt=parse_date(r[m["date"]])
-        if not START<=dt<=END:
+        if not start<=dt<=end:
             raise ValueError("Out of range event")
         code=str(r[m["code"]]).strip()
         prior,ref=decimal(r[m["prior"]]),decimal(r[m["reference"]])
@@ -58,7 +58,7 @@ def extract(name,obj,url):
         rows.append({"date":dt,"symbol":code,"label":kind,"prior":str(prior),"reference":str(ref),"source_url":url})
     if len({(r["date"],r["symbol"]) for r in rows})!=len(rows):
         raise ValueError("Same report duplicate event")
-    if name in EXPECTED:
+    if name in EXPECTED and (start,end)==(START,END):
         checks=(sum("2026-07-01"<=r["date"]<="2026-07-31" for r in rows),sum("2026-11-01"<=r["date"]<=END for r in rows))
         if checks!=EXPECTED[name]:
             raise ValueError("Full-range counts differ from prior verified sample: "+str(checks))
