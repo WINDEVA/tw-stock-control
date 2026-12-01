@@ -149,10 +149,11 @@ def parse_tpex_flows(payload,dt,allowed,source):
     return list(out.values())
 
 def import_institutional(dt,listed,otc,url,key,dry):
+    from backfill_ohlc import retry_source, get
     t86="https://www.twse.com.tw/rwd/zh/fund/T86?"+urllib.parse.urlencode({"date":dt.replace("-",""),"selectType":"ALLBUT0999","response":"json"})
     tpex="https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading"
-    tasks=[("TWSE",lambda:parse_twse_flows(fetch_object(t86),dt,{r["symbol"] for r in listed},t86)),
-           ("TPEx",lambda:parse_tpex_flows(fetch(tpex),dt,{r["symbol"] for r in otc},tpex))]
+    tasks=[("TWSE",lambda:parse_twse_flows(get(t86),dt,{r["symbol"] for r in listed},t86)),
+           ("TPEx",lambda:parse_tpex_flows(retry_source(lambda:fetch(tpex),"TPEx institutional"),dt,{r["symbol"] for r in otc},tpex))]
     errors=[]
     for market,load in tasks:
         try:
