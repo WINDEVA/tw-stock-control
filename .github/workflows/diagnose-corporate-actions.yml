@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/diagnose_corporate_actions.py'
+      - 'scripts/validate_corporate_action_window.py'
       - '.github/workflows/diagnose-corporate-actions.yml'
   workflow_dispatch:
 permissions:
@@ -16,5 +17,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify official report schemas and date range samples (no database writes)
-        run: python3 scripts/diagnose_corporate_actions.py
+      - name: Verify full historical window and retain source snapshots (no database writes)
+        run: python3 scripts/validate_corporate_action_window.py
+      - name: Preserve public report diagnostics for review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: corporate-action-window-diagnostics
+          path: corporate-action-diagnostics/
+          retention-days: 7
+          if-no-files-found: warn
