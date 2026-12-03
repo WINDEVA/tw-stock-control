@@ -26,18 +26,20 @@ jobs:
   import:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.repair_dates == '')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Validate and import
+        id: primary
         env:
           SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
           SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
         run: python3 scripts/import_daily.py
       - name: Validate and import current margin balances
+        id: margin
         if: ${{ !cancelled() }}
         env:
           SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
@@ -46,6 +48,7 @@ jobs:
           MARGIN_COUNT: '1'
         run: python3 scripts/import_margin.py
       - name: Validate and import current market institutional monetary flows
+        id: money
         if: ${{ !cancelled() }}
         env:
           SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
@@ -53,6 +56,21 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           MARKET_FLOW_COUNT: '1'
         run: python3 scripts/import_market_flows.py
+      - name: Recover missing recent daily scopes using dated official reports
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        env:
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: '0'
+          REPAIR_DATES: auto
+          REPAIR_SCOPE: daily
+          PRIMARY_OUTCOME: ${{ steps.primary.outcome }}
+          MARGIN_OUTCOME: ${{ steps.margin.outcome }}
+        run: |
+          force=""
+          if [ "$PRIMARY_OUTCOME" = failure ]; then force="stock_daily,institutional_flows"; fi
+          if [ "$MARGIN_OUTCOME" = failure ]; then force="$force,margin_short"; fi
+          export REPAIR_FORCE_LATEST="$force"
+          python3 scripts/repair_daily_gaps.py
   repair:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.repair_dates != '')
     runs-on: ubuntu-latest
