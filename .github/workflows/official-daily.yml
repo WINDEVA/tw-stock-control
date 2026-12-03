@@ -12,7 +12,7 @@ on:
         type: boolean
         default: true
       repair_dates:
-        description: Dec 1-2 gap dates (comma separated; blank = normal daily update)
+        description: Recent missing dates (comma separated; auto = bounded scan; blank = normal daily update)
         type: string
         default: ''
   schedule:
@@ -61,9 +61,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Validate and repair exact missing sessions with dated sources
+      - name: Validate recent-session recovery plan (push) or repair selected sessions
         env:
           SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
           DRY_RUN: ${{ github.event_name == 'push' && '1' || (inputs.dry_run && '1' || '0') }}
-          REPAIR_DATES: ${{ github.event_name == 'push' && '2026-12-01,2026-12-02' || inputs.repair_dates }}
+          REPAIR_DATES: ${{ github.event_name == 'push' && 'auto' || inputs.repair_dates }}
         run: python3 scripts/repair_daily_gaps.py
