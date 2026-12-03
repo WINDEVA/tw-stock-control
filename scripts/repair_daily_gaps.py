@@ -59,7 +59,7 @@ def index_for_month(month):
 
 def completed_cutoff(now,scope):
     # Local clock is a safety gate, not proof that sources have published.
-    threshold=(23,5) if scope=="sbl" else (21,23)
+    threshold=(23,5) if scope in ("sbl","all") else (21,23)
     return now.date() if (now.hour,now.minute)>=threshold else now.date()-timedelta(days=1)
 
 def recent_index(cutoff,requested=None):
@@ -96,6 +96,7 @@ def selftest():
     assert completed_cutoff(datetime(2026,12,3,21,23,tzinfo=local),"daily")==date(2026,12,3)
     assert completed_cutoff(datetime(2026,12,3,23,4,tzinfo=local),"sbl")==date(2026,12,2)
     assert completed_cutoff(datetime(2026,12,3,23,5,tzinfo=local),"sbl")==date(2026,12,3)
+    assert completed_cutoff(datetime(2026,12,3,22,0,tzinfo=local),"all")==date(2026,12,2)
     idx={d:{} for d in ("2026-11-27","2026-11-30","2026-12-01","2026-12-02")}
     assert choose_dates("auto",idx,date(2026,12,2))==sorted(idx)
     assert choose_dates("2026-12-02,2026-12-01",idx,date(2026,12,2))==["2026-12-01","2026-12-02"]
@@ -125,6 +126,10 @@ def main():
     idx=recent_index(cutoff,requested)
     dates=choose_dates(mode,idx,cutoff)
     if not dates:raise ValueError("No verified recent completed sessions")
+    forced=set(os.getenv("REPAIR_FORCE_LATEST","").replace(","," ").split())
+    if not forced<=set(BASELINE):raise ValueError("Unknown forced repair table")
+    if forced:print("REVIEW LATEST AFTER PRIMARY FAILURE",sorted(forced),flush=True)
+    if dates[-1]!=cutoff.isoformat():print("LATEST VERIFIED SESSION",dates[-1],"cutoff",cutoff.isoformat(),"holiday or unpublished data: do not infer today complete",flush=True)
     print("REPAIR PLAN",scope,"auto",auto,"local",now.isoformat(),"cutoff",cutoff.isoformat(),"sessions",dates,flush=True)
     key=os.environ["SUPABASE_WRITE_KEY"]
     master=read("stocks",{"select":"symbol,market","order":"symbol"})
@@ -146,6 +151,9 @@ def main():
         def needed(table,market):
             if table not in existing:return False
             if not auto:return True
+            if dt==dates[-1] and table in forced:
+                print("RECHECK LATEST",dt,market,table,"primary failure",flush=True)
+                return True
             count=len(existing[table]&allowed[market])
             if not scope_needs_repair(count,table,market):
                 print("SKIP PRESENT",dt,market,table,count,"presence check only",flush=True)
@@ -156,7 +164,11 @@ def main():
             old=existing[table]&allowed[market]
             missing=[r for r in rows if r["symbol"] not in old]
             print("REPAIR",dt,market,table,"validated",len(rows),"existing",len(old),"missing",len(missing),"dry",dry,flush=True)
-            if not dry and missing:upsert(table,missing,"symbol,trading_date",BASE,key)
+            if not dry and missing:
+                upsert(table,missing,"symbol,trading_date",BASE,key)
+                actual={r["symbol"] for r in read(table,{"select":"symbol","trading_date":"eq."+dt,"order":"symbol"})}
+                if not {r["symbol"] for r in rows}<=actual:raise ValueError("Post-write key coverage incomplete "+table+" "+market)
+                print("READBACK KEYS OK",dt,market,table,len(rows),flush=True)
         def attempt(label,fn):
             try:fn()
             except Exception as exc:
