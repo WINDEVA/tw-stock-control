@@ -1,11 +1,20 @@
 name: Official daily closing data
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/repair_daily_gaps.py'
+      - '.github/workflows/official-daily.yml'
   workflow_dispatch:
     inputs:
       dry_run:
         description: Validate sources only (no database write)
         type: boolean
         default: true
+      repair_dates:
+        description: Dec 1-2 gap dates (comma separated; blank = normal daily update)
+        type: string
+        default: ''
   schedule:
     - cron: '23 13 * * 1-5'
 permissions:
@@ -15,6 +24,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   import:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.repair_dates == '')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -43,3 +53,17 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           MARKET_FLOW_COUNT: '1'
         run: python3 scripts/import_market_flows.py
+  repair:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.repair_dates != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate and repair exact missing sessions with dated sources
+        env:
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: ${{ github.event_name == 'push' && '1' || (inputs.dry_run && '1' || '0') }}
+          REPAIR_DATES: ${{ github.event_name == 'push' && '2026-12-01,2026-12-02' || inputs.repair_dates }}
+        run: python3 scripts/repair_daily_gaps.py
