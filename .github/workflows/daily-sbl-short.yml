@@ -16,15 +16,27 @@ concurrency:
 jobs:
   import:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Validate and import latest borrowed-share short sales
+        id: primary
         env:
           SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
           SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           SBL_COUNT: '1'
         run: python3 scripts/import_sbl_short.py
+      - name: Recover missing recent SBL scopes with independent margin check
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        env:
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: '0'
+          REPAIR_DATES: auto
+          REPAIR_SCOPE: sbl
+          PRIMARY_OUTCOME: ${{ steps.primary.outcome }}
+        run: |
+          if [ "$PRIMARY_OUTCOME" = failure ]; then export REPAIR_FORCE_LATEST="sbl_short_daily"; fi
+          python3 scripts/repair_daily_gaps.py
