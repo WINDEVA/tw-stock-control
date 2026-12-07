@@ -71,6 +71,16 @@ jobs:
           if [ "$MARGIN_OUTCOME" = failure ]; then force="$force,margin_short"; fi
           export REPAIR_FORCE_LATEST="$force"
           python3 scripts/repair_daily_gaps.py
+      - name: Validate and insert official TPEx closing index
+        id: tpex_index
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
+          SUPABASE_WRITE_KEY: ${{ secrets.SUPABASE_WRITE_KEY }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+        run: python3 scripts/import_tpex_index.py
   repair:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.repair_dates != '')
     runs-on: ubuntu-latest
