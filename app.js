@@ -1,5 +1,6 @@
 import React,{useState,useEffect} from 'https://esm.sh/react@18.3.1';
 import {createRoot} from 'https://esm.sh/react-dom@18.3.1/client?deps=react@18.3.1';
+import {periodCandles,taipeiDay} from './period-candles.mjs';
 const h=React.createElement;
 const n=(v,d=2)=>v==null||!Number.isFinite(Number(v))?'--':Number(v).toLocaleString('zh-TW',{maximumFractionDigits:d});
 const num=v=>v!=null&&Number.isFinite(Number(v));
@@ -331,6 +332,54 @@ function HistoryView({raw,symbol}){
     small('未還原權息、可能有缺漏交易日；EMA/MACD/OBV 為已取得序列計算，非券商完整歷史值。區間是研究假設，尚未回測。'));
 }
 
+function PeriodHistory({raw,symbol}){
+  const [period,setPeriod]=useState('day');
+  const options={day:'日 K',week:'週 K',month:'月 K'};
+  return h(React.Fragment,null,card(h('div',{className:'row history-controls',role:'group','aria-label':'K 線週期'},
+    ...Object.entries(options).map(([periodKey,label])=>h('button',{type:'button',key:periodKey,'aria-pressed':period===periodKey,onClick:()=>setPeriod(periodKey)},label)),
+    small('原始行情 · 未還原'))),
+    period==='day'?h(HistoryView,{key:symbol,raw,symbol}):h(AggregatedHistory,{key:symbol+period,raw,symbol,period,label:options[period]}));
+}
+function AggregatedHistory({raw,symbol,period,label}){
+  const [include,setInclude]=useState(false),[limit,setLimit]=useState(period==='week'?30:12);
+  const scroll=React.useRef(null);
+  const asOf=taipeiDay(),days=historyRows(raw||[],symbol),bars=periodCandles(days,period,asOf);
+  const prior=bars.filter(r=>!r.ongoing),current=bars.find(r=>r.ongoing),visible=(include?bars:prior).slice(-limit);
+  const chart=h(React.Fragment,null);
+  useEffect(()=>{if(scroll.current)scroll.current.scrollLeft=scroll.current.scrollWidth},[visible.length,limit,include]);
+  const rec=(r,heading)=>h('div',{className:'flow-panel'},
+    h('h3',null,heading),small(r.start+' ～ '+r.end+' · 實有日 K '+r.sessions+' 筆（'+r.first+' ～ '+r.last+'）'),
+    h('div',{className:'ohlc-grid'},...[['開',r.o],['高',r.H],['低',r.L],['收',r.c]].map(([l,v])=>h('div',{key:l},small(l),h('br'),h('strong',null,n(v))))),
+    small('已取得日 K 成交量：'+(r.volume===null?'來源單位未齊，不加總':n(r.volume,0)+' 股')),
+    r.windowStart?h('p',{className:'warn'},'位於歷史資料起點，可能不是完整週期。'):null);
+  let graph=chart;
+  if(visible.length){
+    const W=Math.max(340,visible.length*17+62),left=11,right=W-56,dx=(right-left)/visible.length;
+    const hi=Math.max(...visible.map(r=>r.H)),lo=Math.min(...visible.map(r=>r.L)),span=Math.max(.01,hi*.005,hi-lo),y=v=>16+(hi-v)/span*213;
+    const maxV=Math.max(1,...visible.map(r=>r.volume??0));
+    graph=h('div',{ref:scroll,className:'history-scroll'},h('svg',{viewBox:'0 0 '+W+' 325',width:W,style:{maxWidth:'none',display:'block'},role:'img','aria-label':'原始'+label+'及可核成交量'},
+      ...[0,1,2,3,4].map(i=>{const v=hi-span*i/4;return h('g',{key:'g'+i},h('line',{x1:left,x2:right,y1:y(v),y2:y(v),stroke:'#293943',strokeDasharray:'2 4'}),h('text',{x:right+4,y:y(v)+4,fill:'#a9bac7',fontSize:10},n(v)));}),
+      h('text',{x:left,y:245,fill:'#a9bac7',fontSize:10},'VOL · 股'+(visible.some(r=>r.volume===null)?'（有缺值）':'')),
+      ...visible.map((r,i)=>{
+        const x=left+(i+.5)*dx,color=r.c>=r.o?'#ff7777':'#55d978',partial=r.ongoing||r.windowStart,w=Math.min(12,dx*.62);
+        return h('g',{key:r.start},h('title',null,r.start+' ～ '+r.end+' 開 '+r.o+' 高 '+r.H+' 低 '+r.L+' 收 '+r.c+(partial?'（未完或窗口起點）':'')),
+          h('line',{x1:x,x2:x,y1:y(r.H),y2:y(r.L),stroke:color}),
+          h('rect',{x:x-w/2,y:Math.min(y(r.o),y(r.c)),width:w,height:Math.max(2,Math.abs(y(r.o)-y(r.c))),fill:partial?'none':color,stroke:color,strokeDasharray:partial?'2 2':undefined}),
+          r.volume===null?h('text',{x,y:299,fill:'#a9bac7',fontSize:10,textAnchor:'middle'},'–'):h('rect',{x:x-w/2,y:301-(r.volume/maxV)*48,width:w,height:(r.volume/maxV)*48,fill:color,opacity:partial?.5:.9}),
+          i===0||i===visible.length-1||i%Math.max(3,Math.ceil(visible.length/7))===0?h('text',{x,y:319,fill:'#a9bac7',fontSize:9,textAnchor:i===0?'start':'middle'},period==='week'?r.start.slice(5):r.start.slice(0,7)):null);
+      })));
+  }
+  const verifiedWarmup=prior.filter(r=>!r.windowStart).length;
+  const warmup=verifiedWarmup<34?'歷史已結束且非窗口起點的 '+label+' 只有 '+verifiedWarmup+' 根；MACD 12/26/9 至少需 34 根，資料不足。':'已有 '+verifiedWarmup+' 根已結束且非窗口起點的 '+label+'；週／月指標仍需核對缺日及暖機，這版不顯示。';
+  return card(h('h2',null,'原始'+label),
+    small(period==='week'?'以台北時間週一至週日分組。':'以台北時間的曆月分組。'),
+    h('div',{className:'row history-controls'},...(period==='week'?[12,30,60]:[6,12,24]).map(x=>h('button',{type:'button',key:x,'aria-pressed':limit===x,onClick:()=>setLimit(x)},x+' 根')),current?h('button',{type:'button','aria-pressed':include,onClick:()=>setInclude(v=>!v)},'圖上顯示本期'):null),
+    visible.length?graph:small('目前沒有可顯示的已結束週期。'),
+    prior.length?rec(prior.at(-1),'最近已結束週期'):null,current?rec(current,period==='week'?'本週累計 · 不含未入庫行情':'本月累計 · 不含未入庫行情'):small('本期尚無已入庫日 K。'),
+    h('p',{className:'warn'},warmup),
+    small('圖上空心表示本期累計或歷史起點。週期已結束不代表逐日完整；停牌或缺日不補值。未還原權息、未接回測。'));
+}
+
 const monetaryNames=['上市法人','上櫃法人（全部有價證券）','上櫃法人（股票）'];
 const monetaryKeys=['foreign_net','trust_net','dealer_net'];
 const monetaryLabels=['外資','投信','自營商','三大法人合計'];
@@ -417,9 +466,9 @@ const stockPicker=card(h('h2',null,'查詢個股'),h('form',{onSubmit:submitStoc
 let body;
 if(tab==='總覽')body=h(React.Fragment,null,h('div',{className:'row'},...['盤前','盤中','盤後'].map(m=>h('button',{key:m,'aria-pressed':mode===m,onClick:()=>M(m)},m))),card(small('今日行動 · '+mode),h('div',{className:'value'},market.length?'先核對資料日期':'等待資料'),h('p',null,mode==='盤前'?'國際市場、期貨、重大消息、支撐壓力及不交易條件。':mode==='盤中'?'V1 非即時行情；盤中請以券商報價及量價為準。':'核對收盤、法人與事件，更新隔日關鍵價位。')),h('h2',null,'市場總覽'),err('market_daily'),h('div',{className:'grid'},...(market.length?market.map(r=>card(small(r.instrument+' · '+r.session),h('div',{className:'value '+cls(r.change_pct)},n(r.close)),h('div',{className:cls(r.change_pct)},num(r.change_pct)?n(r.change_pct)+'%':'--'),provenance(r))):['加權指數','櫃買指數','台指期','半導體30期','日經225','KOSPI','Nasdaq','費城半導體'].map(x=>card(small(x),h('div',{className:'value'},'--'),small('未取得'))))),h(MarketMoney,{raw:data.market_flows||[],indexRows:data.market_daily||[],readError:err('market_flows')}),card(h('h2',null,'重大消息'),...(data.news_events||[]).filter(x=>x.importance==='high').slice(0,3).map(x=>h('p',{key:x.id},x.title,' ',source(x))),!(data.news_events||[]).some(x=>x.importance==='high')?small('未匯入重大消息，不代表沒有重大事件。'):null));
 else if(tab==='消息'){const rows=(data.news_events||[]).filter(r=>df==='全部'||df==='官方'&&r.verification==='official'||df==='國際'&&r.scope==='international'||df==='高重要'&&r.importance==='high');body=h(React.Fragment,null,h('div',{className:'row'},...['全部','官方','國際','高重要'].map(x=>h('button',{key:x,'aria-pressed':df===x,onClick:()=>DF(x)},x))),err('news_events'),...rows.map(r=>card(small(r.source_name+' · '+(r.published_at?new Date(r.published_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'未標示發布時間')),h('h2',null,r.title),h('p',null,r.summary||''),small('查證：'+r.verification+' · 重要度：'+r.importance+' · 事件：'+date(r.event_date)),h('p',null,source(r)))),rows.length?null:card('尚無符合條件的已匯入消息。'),card(h('h2',null,'指定來源'),...sites.map(([t,u])=>h('div',{className:'metric',key:t},h('a',{href:u,target:'_blank',rel:'noopener noreferrer'},t)))));}
-else if(tab==='個股'||tab==='價位')body=h(React.Fragment,null,stockPicker,symbol?card(h('h2',null,symbol+' '+(selectedStock?.name||'')),h('div',{className:'value'},n(quote?.close)),provenance(quote),err('stock_daily',true),metric('成交量',volumeUnit(quote)?quantity(quote?.volume,unit):n(quote?.volume,0)),!volumeUnit(quote)&&num(quote?.volume)?small('原始成交量：來源單位未確認，不換算'):null):null,symbol?h(HistoryView,{key:symbol,raw:detail.stock_daily||[],symbol}):null,symbol?fold('每日樞軸與單日K棒參考',levelsView):null,tab==='個股'&&symbol?card(h('div',{className:'row spread'},h('h2',{style:{margin:0}},'籌碼面 · 優先'),unitControl),small('1 張＝1,000 股；顯示整數，累計採原始股數。外資不含外資自營商；自營商含自行及避險。各圖獨立比例尺。'),err('institutional_flows',true),...[1,5,20].map(count=>flowChart(detail.institutional_flows||[],count,unit)),provenance(flow),small('近5／20筆不保證為連續交易日。')):null,tab==='個股'&&symbol?fold('法人累計／連續買賣與交叉觀察',flowTrend(detail.institutional_flows||[],detail.stock_daily||[],detail.margin_short||[],symbol,unit)):null,tab==='個股'&&symbol?fold('融資融券／借券 · 20筆趨勢',err('margin_short',true),marginTrend(detail.margin_short||[],symbol,quote)):null,tab==='個股'&&symbol?fold('借券賣出 · 20筆趨勢',err('sbl_short_daily',true),sblTrend(detail.sbl_short_daily||[],detail.stock_daily||[],detail.institutional_flows||[],detail.margin_short||[],symbol,unit)):null,tab==='個股'&&symbol?fold('千張大戶／ETF',err('shareholder_weekly',true),metric('大戶持股比例（週）',n(holder?.large_holder_pct),'%'),provenance(holder),small('ETF 持股異動尚未串接。')):null,tab==='個股'&&symbol?fold('基本面 · 優先',err('fundamentals',true),metric('月營收',n(month?.revenue,0)),metric('月營收年增率',n(month?.revenue_yoy),'%'),provenance(month),metric('季毛利率',n(quarter?.gross_margin_pct),'%'),metric('季營益率',n(quarter?.operating_margin_pct),'%'),metric('季 EPS',n(quarter?.eps)),metric('營業現金流',n(quarter?.operating_cash_flow,0)),provenance(quarter)):null,tab==='個股'&&symbol?fold('技術面 · 輔助',small('日K、EMA、VOL、MACD、OBV 已在上方呈現；其他指標及分K行情尚待建置。')):null);
+else if(tab==='個股'||tab==='價位')body=h(React.Fragment,null,stockPicker,symbol?card(h('h2',null,symbol+' '+(selectedStock?.name||'')),h('div',{className:'value'},n(quote?.close)),provenance(quote),err('stock_daily',true),metric('成交量',volumeUnit(quote)?quantity(quote?.volume,unit):n(quote?.volume,0)),!volumeUnit(quote)&&num(quote?.volume)?small('原始成交量：來源單位未確認，不換算'):null):null,symbol?h(PeriodHistory,{key:symbol,raw:detail.stock_daily||[],symbol}):null,symbol?fold('每日樞軸與單日K棒參考',levelsView):null,tab==='個股'&&symbol?card(h('div',{className:'row spread'},h('h2',{style:{margin:0}},'籌碼面 · 優先'),unitControl),small('1 張＝1,000 股；顯示整數，累計採原始股數。外資不含外資自營商；自營商含自行及避險。各圖獨立比例尺。'),err('institutional_flows',true),...[1,5,20].map(count=>flowChart(detail.institutional_flows||[],count,unit)),provenance(flow),small('近5／20筆不保證為連續交易日。')):null,tab==='個股'&&symbol?fold('法人累計／連續買賣與交叉觀察',flowTrend(detail.institutional_flows||[],detail.stock_daily||[],detail.margin_short||[],symbol,unit)):null,tab==='個股'&&symbol?fold('融資融券／借券 · 20筆趨勢',err('margin_short',true),marginTrend(detail.margin_short||[],symbol,quote)):null,tab==='個股'&&symbol?fold('借券賣出 · 20筆趨勢',err('sbl_short_daily',true),sblTrend(detail.sbl_short_daily||[],detail.stock_daily||[],detail.institutional_flows||[],detail.margin_short||[],symbol,unit)):null,tab==='個股'&&symbol?fold('千張大戶／ETF',err('shareholder_weekly',true),metric('大戶持股比例（週）',n(holder?.large_holder_pct),'%'),provenance(holder),small('ETF 持股異動尚未串接。')):null,tab==='個股'&&symbol?fold('基本面 · 優先',err('fundamentals',true),metric('月營收',n(month?.revenue,0)),metric('月營收年增率',n(month?.revenue_yoy),'%'),provenance(month),metric('季毛利率',n(quarter?.gross_margin_pct),'%'),metric('季營益率',n(quarter?.operating_margin_pct),'%'),metric('季 EPS',n(quarter?.eps)),metric('營業現金流',n(quarter?.operating_cash_flow,0)),provenance(quarter)):null,tab==='個股'&&symbol?fold('技術面 · 輔助',small('日 K 保留 EMA、VOL、MACD、OBV。週／月 K 先顯示未還原價格及可核成交量；其他週期指標及分 K 尚待驗收。')):null);
 else body=card(h('h2',null,'公開資料庫連線'),h('p',null,'僅使用公開 publishable key 或舊版 anon key；禁止 service_role、secret key 或資料庫密碼。'),h('label',null,'Project URL',h('input',{value:draft.url,onChange:e=>D({...draft,url:e.target.value}),placeholder:'https://xxxxx.supabase.co',autoCapitalize:'none'})),h('label',null,'Publishable / anon key',h('input',{type:'password',value:draft.key,onChange:e=>D({...draft,key:e.target.value}),autoComplete:'off'})),h('div',{className:'row'},h('button',{onClick:save},'儲存並測試'),h('button',{onClick:()=>{localStorage.removeItem('twsc-public-config');C({url:'',key:''});D({url:'',key:''});N('已移除本機連線設定')}} ,'清除設定')),h('p',{className:'warn'},notice),small('V1 公開市場資料唯讀；個人持股／交易不匯出至公開網站，登入模組尚未實作。'));
-return h(React.Fragment,null,h('main',null,h('header',null,h('div',null,small('TW STOCK CONTROL · V1.1.3'),h('h1',null,'台股實戰總控台')),h('button',{disabled:busy,onClick:()=>F(x=>x+1)},busy?'讀取中':'更新')),h('p',{className:connected?'muted':'warn'},!connected?'未設定資料庫 · 所有數值為空，不是即時行情':busy?'正在讀取資料':Object.keys(errs).length?'部分讀取失敗 · 檢查設定':'已設定公開連線 · 資料日期依各筆標示'),body),h('nav',{'aria-label':'主選單'},...codes.map((t,i)=>h('button',{key:t,className:tab===t?'active':'',onClick:()=>T(t),'aria-pressed':tab===t},['▦','▤','◫','◎','⚙'][i],h('br'),t))));
+return h(React.Fragment,null,h('main',null,h('header',null,h('div',null,small('TW STOCK CONTROL · V1.2'),h('h1',null,'台股實戰總控台')),h('button',{disabled:busy,onClick:()=>F(x=>x+1)},busy?'讀取中':'更新')),h('p',{className:connected?'muted':'warn'},!connected?'未設定資料庫 · 所有數值為空，不是即時行情':busy?'正在讀取資料':Object.keys(errs).length?'部分讀取失敗 · 檢查設定':'已設定公開連線 · 資料日期依各筆標示'),body),h('nav',{'aria-label':'主選單'},...codes.map((t,i)=>h('button',{key:t,className:tab===t?'active':'',onClick:()=>T(t),'aria-pressed':tab===t},['▦','▤','◫','◎','⚙'][i],h('br'),t))));
 }
 createRoot(document.getElementById('root')).render(h(App));
 if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
