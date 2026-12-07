@@ -1,6 +1,6 @@
 import unittest
 from datetime import date
-from preview_monthly_revenue import SNAPSHOT, PERIOD, SYMBOL, REVENUE, PRIOR, YOY, parse, combine
+from preview_monthly_revenue import SNAPSHOT, PERIOD, SYMBOL, REVENUE, PRIOR, YOY, parse, combine, preview_output, MarketSnapshotMismatch
 
 AS_OF = date(2026,12,7)
 
@@ -43,6 +43,46 @@ class RevenuePreviewTest(unittest.TestCase):
     def test_exchange_preserves_tdr_identity(self):
         [actual] = parse([row(symbol="912000")], "TWSE", AS_OF)
         self.assertEqual(actual['symbol'], '912000')
+
+    def test_diagnostic_preserves_two_snapshots_without_a_combined_output(self):
+        samples = {"2330", "3264"}
+        markets = {
+            "TWSE": parse([row()], "TWSE", AS_OF),
+            "TPEx": parse([row(symbol="3264", snapshot="1151118")], "TPEx", AS_OF),
+        }
+        with self.assertRaises(MarketSnapshotMismatch):
+            preview_output(markets, {}, "observed", samples)
+        result = preview_output(markets, {}, "observed", samples, True)
+        self.assertEqual(result["alignment"], {
+            "status": "unaligned", "combined": False, "reason": "snapshot_date_mismatch",
+        })
+        self.assertNotIn("rows", result)
+        self.assertNotIn("unavailable_revenue", result)
+        self.assertEqual(result["markets"]["TWSE"]["report_snapshot_date"], "2026-11-17")
+        self.assertEqual(result["markets"]["TPEx"]["report_snapshot_date"], "2026-11-18")
+        self.assertIsNone(result["markets"]["TPEx"]["rows"][0]["published_at"])
+
+    def test_diagnostic_keeps_different_months_separate_even_when_snapshot_matches(self):
+        result = preview_output({
+            "TWSE": parse([row()], "TWSE", AS_OF),
+            "TPEx": parse([row(symbol="3264", period="11509")], "TPEx", AS_OF),
+        }, {}, "observed", {"2330", "3264"}, True)
+        self.assertEqual(result["alignment"], {
+            "status": "unaligned", "combined": False, "reason": "period_mismatch",
+        })
+        self.assertEqual(result["markets"]["TWSE"]["period_end"], "2026-10-31")
+        self.assertEqual(result["markets"]["TPEx"]["period_end"], "2026-09-30")
+        self.assertNotIn("rows", result)
+
+    def test_aligned_diagnostic_compatible_and_market_overlap_still_fails(self):
+        m = {"TWSE": parse([row()], "TWSE", AS_OF),
+             "TPEx": parse([row(symbol="3264")], "TPEx", AS_OF)}
+        r = preview_output(m, {}, "observed", {"2330", "3264"}, True)
+        self.assertEqual(r["alignment"], {"status":"aligned", "combined":True})
+        self.assertEqual(len(r["rows"]), 2)
+        m["TPEx"] = parse([row()], "TPEx", AS_OF)
+        with self.assertRaisesRegex(ValueError, "market symbol overlap"):
+            preview_output(m, {}, "observed", {"2330"}, True)
 
     def test_cross_market_consistency(self):
         a = parse([row()], "TWSE", AS_OF)
