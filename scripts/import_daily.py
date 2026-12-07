@@ -47,10 +47,21 @@ def quotes(raw,url,market):
         name=str(r.get(fields[1],"")).strip()
         # Regular stock and ETF-style numeric codes, not warrant series.
         if not re.fullmatch(r"(?:[1-9][0-9]{3}|00[0-9]{2,4}[A-Z]?)",code) or not name: continue
-        o,hi,lo,c=(number(r.get(k)) for k in fields[2:6])
+        # A quoted/listed security may have no official OHLC on this session.
+        # Keep its identity, but never turn missing prices or a reference into a bar.
+        raw_ohlc=tuple(r.get(k) for k in fields[2:6])
+        has_explicit_empty_ohlc=all(
+            k in r and (r[k] is None or str(r[k]).strip() in {"","--","---"})
+            for k in fields[2:6]
+        )
+        if has_explicit_empty_ohlc:
+            if code in master: raise ValueError("Duplicate security "+code)
+            master[code]={"symbol":code,"name":name,"market":market}
+            continue
+        o,hi,lo,c=(number(v) for v in raw_ohlc)
         volume=number(r.get(fields[6]),True); turnover=number(r.get(fields[7]))
         if any(v is None or v<=0 for v in (o,hi,lo,c)) or not lo<=min(o,c)<=max(o,c)<=hi or volume is None or volume<0: continue
-        if code in prices: raise ValueError("Duplicate security "+code)
+        if code in master: raise ValueError("Duplicate security "+code)
         master[code]={"symbol":code,"name":name,"market":market}
         prices[code]={"symbol":code,"trading_date":dt,"open":o,"high":hi,"low":lo,"close":c,"volume":volume,"turnover":turnover,"source_url":url,"retrieved_at":datetime.now(ZoneInfo("UTC")).isoformat()}
     if len(prices)<100: raise ValueError("Too few valid records "+market)
