@@ -97,11 +97,12 @@ def check_reference_levels():
     if actual!={"R1":110.0,"R2":120.0,"S1":90.0,"S2":80.0}: raise AssertionError("Reference test failed")
     if reference_levels([{**sample,"high":100,"low":100}]): raise AssertionError("Flat range must be excluded")
 
-def upsert(table,rows,conflict,url,key):
+def upsert(table,rows,conflict,url,key,*,ignore_duplicates=False):
+    resolution='ignore-duplicates' if ignore_duplicates else 'merge-duplicates'
     for i in range(0,len(rows),200):
         body=json.dumps(rows[i:i+200],ensure_ascii=False,allow_nan=False).encode()
         u=url+"/rest/v1/"+table+"?"+urllib.parse.urlencode({"on_conflict":conflict})
-        headers={"apikey":key,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"}
+        headers={"apikey":key,"Content-Type":"application/json","Prefer":f"resolution={resolution},return=minimal"}
         if key.startswith("ey"): headers["Authorization"]="Bearer "+key
         try:
             with urllib.request.urlopen(urllib.request.Request(u,data=body,headers=headers,method="POST"),timeout=45) as r:

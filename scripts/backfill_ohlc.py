@@ -230,9 +230,9 @@ def main():
                 is_latest=dt==dates[market]
                 rows=latest[market] if is_latest else parse_report(get(src),dt,market,allowed[market],src)
                 chosen=[r for r in rows if not symbols or r["symbol"] in symbols]
-                if not dry and not is_latest and chosen: upsert("stock_daily",chosen,"symbol,trading_date",url,key)
+                if not dry and not is_latest and chosen: upsert("stock_daily",chosen,"symbol,trading_date",url,key,ignore_duplicates=True)
                 completed+=1; written+=len(chosen)
-                print(dt,market,len(chosen),"validated" if dry or is_latest else "upserted",flush=True)
+                print(dt,market,len(chosen),"validated" if dry or is_latest else "insert-only submitted (read-back required)",flush=True)
             except Exception as exc:
                 failures.append(dt+" "+market); print("FAILED",dt,market,type(exc).__name__,str(exc)[:180],flush=True)
             time.sleep(12 if requested else 4)
