@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Offline at localhost: from the checkout root run python3 -m http.server 8000 --bind 127.0.0.1 then open /research/v2-offline-plan-preview.html. -->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<title>V2.0 離線交易計畫檢查預覽</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10202a;color:#ecf5fa;font:1rem/1.6 system-ui,sans-serif}main{width:min(44rem,100%);margin:auto;padding:1rem}section{margin:1rem 0;padding:1rem;background:#20333f;border:1px solid #60798b;border-radius:.75rem}h1{font-size:1.45rem;line-height:1.35}h2{font-size:1.15rem}p{margin:.55rem 0}button{display:block;width:100%;min-height:44px;padding:.55rem .75rem;margin:.5rem 0;border:2px solid #a5c2d3;border-radius:.5rem;color:#ecf5fa;background:#20333f;font:inherit;text-align:left;cursor:pointer}button[aria-pressed=true]{color:#10202a;background:#a8e7d6;border-color:#a8e7d6}button:focus-visible{outline:3px solid #ffd77b;outline-offset:3px}dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.4rem .8rem}dd{margin:0;text-align:right;overflow-wrap:anywhere}dt{overflow-wrap:anywhere}small{color:#d2e1ea}.warning{border-inline-start:.3rem solid #ffd77b;padding-inline-start:.65rem}ul{padding-inline-start:1.25rem}strong,label{overflow-wrap:anywhere}
+</style>
+<script type="module" src="./v2-offline-plan-preview.mjs"></script>
+</head>
+<body>
+<main>
+  <header><h1>交易計畫檢查 <small>V2.0 離線預覽</small></h1><p class="warning"><strong>僅限合成情境</strong>。不使用真實股票、持股或帳戶；不連券商、不送單、不產生訊號。</p></header>
+  <section aria-labelledby="scenario-title"><h2 id="scenario-title">選一個固定範例</h2>
+    <div role="group" aria-labelledby="scenario-title">
+      <button type="button" data-case="baseline" aria-pressed="true">費用納入預算，09:30 前完成盯盤</button>
+      <button type="button" data-case="overrun" aria-pressed="false">含費超預算，且需要 09:30 後盯盤</button>
+      <button type="button" data-case="unknown" aria-pressed="false">價位順序錯誤，盯盤需求未知</button>
+    </div>
+  </section>
+  <section aria-labelledby="result-title"><h2 id="result-title">試算結果</h2><div id="result" aria-busy="true" aria-live="polite" aria-atomic="true">載入本機模組…</div></section>
+  <p><small>範例中的價格、費率和預算都是測試值。資料只留在這個頁面，不會儲存。</small></p>
+  <noscript>此離線預覽需要 JavaScript。未執行任何檢查。</noscript>
+</main>
+</body>
+</html>
