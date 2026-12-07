@@ -87,16 +87,53 @@ def parse(records, market, as_of):
         raise ValueError("mixed snapshot dates or periods")
     return sorted(rows, key=lambda x:x["symbol"])
 
+class MarketSnapshotMismatch(ValueError):
+    """Validated markets describe different report snapshots or months."""
+
+
 def combine(series):
     if set(series) != SOURCES.keys() or not all(series.values()):
         raise ValueError("one market missing")
     all_rows = [r for market in sorted(series) for r in series[market]]
     if len({(r["period_end"], r["report_snapshot_date"]) for r in all_rows}) != 1:
-        raise ValueError("market snapshots or periods differ")
+        raise MarketSnapshotMismatch("market snapshots or periods differ")
     keys = {(r["symbol"], r["period_end"]) for r in all_rows}
     if len(keys) != len(all_rows):
         raise ValueError("market symbol overlap")
     return all_rows
+
+def preview_output(markets, hashes, retrieved_at, symbols, diagnose_mismatch=False):
+    """Use separate diagnostics only on cross-market period/snapshot mismatch."""
+    base = {
+        "read_only": True, "retrieved_at": retrieved_at, "source_sha256": hashes,
+        "source_counts": {market: len(rows) for market, rows in markets.items()},
+    }
+    try:
+        rows = combine(markets)
+    except MarketSnapshotMismatch:
+        if not diagnose_mismatch:
+            raise
+        per_market = {}
+        for market, data in sorted(markets.items()):
+            per_market[market] = {
+                "period_end": data[0]["period_end"],
+                "report_snapshot_date": data[0]["report_snapshot_date"],
+                "unavailable_revenue": sum(r["revenue"] is None for r in data),
+                "unavailable_yoy": sum(r["revenue_yoy"] is None for r in data),
+                "rows": [r for r in data if r["symbol"] in symbols],
+            }
+        periods_match = len({m["period_end"] for m in per_market.values()}) == 1
+        dates_match = len({m["report_snapshot_date"] for m in per_market.values()}) == 1
+        return dict(base, alignment={
+            "status": "unaligned", "reason": "snapshot_date_mismatch" if periods_match
+            else "period_mismatch" if dates_match else "period_and_snapshot_date_mismatch",
+            "combined": False,
+        }, markets=per_market)
+    return dict(base, alignment={"status": "aligned", "combined": True},
+                unavailable_revenue=sum(r["revenue"] is None for r in rows),
+                unavailable_yoy=sum(r["revenue_yoy"] is None for r in rows),
+                rows=[r for r in rows if r["symbol"] in symbols])
+
 
 def fetch(market):
     req = urllib.request.Request(SOURCES[market], headers={"Accept": "application/json", "User-Agent": "tw-stock-control-revenue-preview/1"})
@@ -109,6 +146,8 @@ def fetch(market):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--sample", default="2330,3264", help="comma-separated output symbols; at most 10")
+    p.add_argument("--diagnose-market-mismatch", action="store_true",
+                   help="report each valid market separately when periods or snapshot dates differ")
     opts = p.parse_args()
     symbols = {s.strip() for s in opts.sample.split(",")}
     if not 1 <= len(symbols) <= 10 or not all(re.fullmatch(r"(?:[1-9][0-9]{3}|91[0-9]{4})", s) for s in symbols):
@@ -119,14 +158,9 @@ def main():
     for market in SOURCES:
         data, hashes[market] = fetch(market)
         markets[market] = parse(data, market, as_of)
-    output = combine(markets)
-    print(json.dumps({
-        "read_only": True, "retrieved_at": now.isoformat(), "source_sha256": hashes,
-        "source_counts": {m: len(r) for m, r in markets.items()},
-        "unavailable_revenue": sum(r["revenue"] is None for r in output),
-        "unavailable_yoy": sum(r["revenue_yoy"] is None for r in output),
-        "rows": [r for r in output if r["symbol"] in symbols],
-    }, ensure_ascii=False, indent=2))
+    output = preview_output(markets, hashes, now.isoformat(), symbols, opts.diagnose_market_mismatch)
+    print(json.dumps(output, ensure_ascii=False, indent=2))
+
 
 if __name__ == "__main__":
     main()
