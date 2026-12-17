@@ -172,9 +172,11 @@ def main():
     dry=os.getenv("DRY_RUN","")=="1"
     if not dry and (not re.fullmatch(r"https://[a-z0-9]+\.supabase\.co",url) or not key):
         raise SystemExit("Missing backend connection configuration")
-    a,b,d1=quotes(fetch(TWSE),TWSE,"TWSE")
-    c,d,d2=quotes(fetch(TPEX),TPEX,"TPEx")
-    idx=index_rows(fetch(INDEX))
+    # Retry official reads only; validation and writes are not retried here.
+    from backfill_ohlc import retry_source
+    a,b,d1=quotes(retry_source(lambda:fetch(TWSE),TWSE),TWSE,"TWSE")
+    c,d,d2=quotes(retry_source(lambda:fetch(TPEX),TPEX),TPEX,"TPEx")
+    idx=index_rows(retry_source(lambda:fetch(INDEX),INDEX))
     if d1!=d2 or idx[0]["trading_date"]!=d1: raise SystemExit("Source dates differ; no writes performed. Retry after official updates.")
     if set(r["symbol"] for r in a)&set(r["symbol"] for r in c): raise SystemExit("Overlapping securities; no writes performed")
     print("Official source date:",d1,"TWSE:",len(b),"TPEx:",len(d),"Index:",len(idx))
