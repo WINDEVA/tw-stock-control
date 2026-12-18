@@ -2,7 +2,7 @@
 import os,re,time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from import_daily import TWSE,TPEX,fetch,quotes,number,upsert
+from import_daily import TWSE,TPEX,fetch,quotes,number,upsert,synchronize_source_dates
 from backfill_ohlc import calendar,endpoint,report_dates
 from diagnose_v11 import request,retry,tables
 from import_margin import parse as margin_parse
@@ -56,9 +56,12 @@ def main():
     url=os.getenv("SUPABASE_URL","").rstrip("/")
     key=os.getenv("SUPABASE_WRITE_KEY","")
     if not dry and (not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co",url) or not key): raise ValueError("Missing DB configuration")
-    a,_,dt=quotes(retry(lambda:fetch(TWSE),"TWSE quotes"),TWSE,"TWSE")
-    b,_,od=quotes(retry(lambda:fetch(TPEX),"TPEx quotes"),TPEX,"TPEx")
-    if dt!=od: raise ValueError("Market dates differ")
+    feeds=synchronize_source_dates({
+        "TWSE": (lambda: quotes(retry(lambda:fetch(TWSE),"TWSE quotes"),TWSE,"TWSE"), lambda x:x[2]),
+        "TPEx": (lambda: quotes(retry(lambda:fetch(TPEX),"TPEx quotes"),TPEX,"TPEx"), lambda x:x[2]),
+    }, ValueError)
+    a,_,dt=feeds["TWSE"]
+    b,_,od=feeds["TPEx"]
     anchor=("2026-11-27" if dry and os.getenv("GITHUB_EVENT_NAME")=="push" else os.getenv("SBL_ANCHOR","").strip()) or dt
     if anchor>dt: raise ValueError("Invalid anchor")
     days=calendar(anchor,count)
