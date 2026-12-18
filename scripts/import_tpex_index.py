@@ -39,20 +39,38 @@ def newest_tpex_date(rows):
     return latest, dates[latest]
 
 
-def validated_latest(load=fetch, crosscheck=preview, today=None):
-    today = today or datetime.now(ZoneInfo("Asia/Taipei")).date()
+def validated_latest(load=fetch, crosscheck=preview, today=None, *, cutoff=None, select=None):
+    now = datetime.now(ZoneInfo("Asia/Taipei"))
+    if today is not None and cutoff is None:
+        cutoff = today  # Explicit historical fixture clock.
+    today = today or now.date()
+    cutoff = cutoff or (today if (now.hour, now.minute) >= (21, 23) else today - timedelta(days=1))
+    if cutoff > today:
+        raise ValueError("Future TPEx settlement cutoff")
     tw_raw = load(INDEX)
     tw = iso_date(index_rows(tw_raw)[0]["trading_date"])
     otc, headline = newest_tpex_date(load(TPEX_DAILY))
-    if tw != otc:
-        raise ValueError(f"Official index sessions differ: TWSE {tw}, TPEx {otc}")
-    if tw > today or today - tw > timedelta(days=7):
+    if tw > today or otc > cutoff or cutoff - otc > timedelta(days=7):
         raise ValueError("Stale or future official index session")
-    rows = crosscheck([tw.isoformat()], today=today)
+    # Do not silently certify a preceding weekday when tonight's report is missing.
+    # A delayed weekend run may use the latest independently dated TWSE session.
+    if cutoff.weekday() < 5 and otc != cutoff:
+        raise ValueError(f"Official index sessions differ from target: cutoff {cutoff}, TWSE {tw}, TPEx {otc}")
+    if tw > otc:
+        raise ValueError(f"Official index sessions differ: TWSE {tw}, TPEx {otc}")
+    if tw != otc or otc != cutoff:
+        # A stale OpenAPI headline can be bypassed only by exact matching evidence
+        # from the separately dated TWSE monthly session report.
+        if select is None:
+            from backfill_ohlc import calendar as select
+        sessions = select(cutoff.isoformat(), 1)
+        if sessions != [otc.isoformat()]:
+            raise ValueError(f"Dated TWSE index session does not verify TPEx target {otc}")
+    rows = crosscheck([otc.isoformat()], today=today)
     if len(rows) != 1:
         raise ValueError("TPEx preview did not return a unique validated day")
     row = rows[0]
-    if set(row) != set(COLUMNS) or (row["instrument"], row["session"], row["trading_date"]) != (TPEX_NAME, "regular", str(tw)):
+    if set(row) != set(COLUMNS) or (row["instrument"], row["session"], row["trading_date"]) != (TPEX_NAME, "regular", str(otc)):
         raise ValueError("TPEx preview scope mismatch")
     if Decimal(row["close"]) != headline or row["volume"] is not None:
         raise ValueError("TPEx OpenAPI close differs from dated evidence or volume is unverified")
