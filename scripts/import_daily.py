@@ -166,6 +166,28 @@ def import_institutional(dt,listed,otc,url,key,dry):
             errors.append(market)
     if errors: raise SystemExit("Institutional sources incomplete: "+",".join(errors)+"; validated closing data unaffected.")
 
+def synchronize_source_dates(sources, failure):
+    """Retry lagging official feeds once; never roll a batch back to an older date."""
+    import time
+    values = {name: load() for name, (load, _) in sources.items()}
+    def dates():
+        return {name: get_date(values[name]) for name, (_, get_date) in sources.items()}
+    observed = dates()
+    target = max(observed.values())
+    if len(set(observed.values())) == 1:
+        return values
+    print("Official source dates differ; retrying lagging feeds:", observed, flush=True)
+    time.sleep(15)
+    for name, (load, _) in sources.items():
+        if observed[name] < target:
+            values[name] = load()
+    final = dates()
+    if any(value != target for value in final.values()):
+        raise failure(f"Source dates differ; no writes performed. Initial={observed}; retry={final}")
+    print("Official source dates synchronized:", final, flush=True)
+    return values
+
+
 def main():
     url=os.getenv("SUPABASE_URL","").rstrip("/")
     key=os.getenv("SUPABASE_WRITE_KEY","")
@@ -174,10 +196,14 @@ def main():
         raise SystemExit("Missing backend connection configuration")
     # Retry official reads only; validation and writes are not retried here.
     from backfill_ohlc import retry_source
-    a,b,d1=quotes(retry_source(lambda:fetch(TWSE),TWSE),TWSE,"TWSE")
-    c,d,d2=quotes(retry_source(lambda:fetch(TPEX),TPEX),TPEX,"TPEx")
-    idx=index_rows(retry_source(lambda:fetch(INDEX),INDEX))
-    if d1!=d2 or idx[0]["trading_date"]!=d1: raise SystemExit("Source dates differ; no writes performed. Retry after official updates.")
+    feeds=synchronize_source_dates({
+        "TWSE": (lambda: quotes(retry_source(lambda:fetch(TWSE),TWSE),TWSE,"TWSE"), lambda x:x[2]),
+        "TPEx": (lambda: quotes(retry_source(lambda:fetch(TPEX),TPEX),TPEX,"TPEx"), lambda x:x[2]),
+        "INDEX": (lambda: index_rows(retry_source(lambda:fetch(INDEX),INDEX)), lambda x:x[0]["trading_date"]),
+    }, SystemExit)
+    a,b,d1=feeds["TWSE"]
+    c,d,d2=feeds["TPEx"]
+    idx=feeds["INDEX"]
     if set(r["symbol"] for r in a)&set(r["symbol"] for r in c): raise SystemExit("Overlapping securities; no writes performed")
     print("Official source date:",d1,"TWSE:",len(b),"TPEx:",len(d),"Index:",len(idx))
     check_reference_levels()
