@@ -10,7 +10,7 @@ def retry(fn,label):
         try: return fn()
         except (urllib.error.URLError,TimeoutError) as exc:
             status=getattr(exc,"code",None)
-            if status is not None and status not in (408,429,500,502,503,504,520,521,522,523,524): raise
+            if status is not None and status not in (408,429) and not 500<=status<=599: raise
             print("Source retry",label,"attempt",attempt+1,"HTTP",status or type(exc).__name__,flush=True)
             if attempt==2: raise
             time.sleep(5*(attempt+1))
