@@ -74,7 +74,6 @@ jobs:
       - name: Validate and insert official TPEx closing index
         id: tpex_index
         if: ${{ !cancelled() }}
-        continue-on-error: true
         timeout-minutes: 3
         env:
           SUPABASE_URL: https://wrozuvuogknpwzjfcjqn.supabase.co
@@ -82,6 +81,7 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
         run: python3 scripts/import_tpex_index.py
   repair:
+    name: Standalone repair (main push dry-run / explicit dispatch)
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.repair_dates != '')
     runs-on: ubuntu-latest
     timeout-minutes: 40
