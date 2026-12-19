@@ -51,6 +51,29 @@ class DailyHookTest(TestCase):
         with self.assertRaises(ValueError):
             run({"DRY_RUN": "0"}, lambda: self.fail("need credentials before fetch"))
 
+    def test_stale_twse_headline_can_use_exact_dated_twse_session(self):
+        def delayed(url):
+            if url == INDEX:
+                return [{"Date": "1151203", "TAIEX": "40286.32", "Change": "-1062.17"}]
+            return source(url)
+        def dated(anchor, size):
+            self.assertEqual((anchor, size), (str(DAY), 1))
+            return [str(DAY)]
+        with patch("import_daily.TODAY", DAY):
+            self.assertEqual(validated_latest(delayed, self.cross, DAY, select=dated), ROW)
+            with self.assertRaisesRegex(ValueError, "Dated TWSE"):
+                validated_latest(delayed, lambda *a, **kw: self.fail("must not preview"),
+                                 DAY, select=lambda *a: ["2026-12-03"])
+
+    def test_both_stale_sources_do_not_count_as_current_weekday(self):
+        with patch("import_daily.TODAY", DAY), self.assertRaisesRegex(ValueError, "cutoff"):
+            validated_latest(source, lambda *a, **kw: self.fail("must not preview"), date(2026, 12, 7))
+
+    def test_early_target_rejects_tpex_beyond_cutoff(self):
+        with patch("import_daily.TODAY", DAY), self.assertRaisesRegex(ValueError, "future"):
+            validated_latest(source, lambda *a, **kw: self.fail("must not preview"),
+                             DAY, cutoff=date(2026, 12, 3))
+
     def test_insert_only_exact_and_replay_same_values(self):
         for is_new in (False, True):
             calls = []
