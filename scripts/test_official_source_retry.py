@@ -66,9 +66,14 @@ class OfficialRetryTest(unittest.TestCase):
         self.put.assert_not_called()
 
     def test_wrong_source_date_after_retry_writes_nothing(self):
-        self.assertEqual(self.run_main([525, "2026-12-15"], SystemExit), 2)
+        self.assertEqual(self.run_main([525, "2026-12-15", "2026-12-15"], SystemExit), 3)
         self.assertIn("Source dates differ", str(self.failure))
         self.put.assert_not_called()
+
+    def test_lagging_tpex_quotes_recover_without_rewriting_other_sources(self):
+        self.assertEqual(self.run_main(["2026-12-15", "2026-12-16"]), 2)
+        self.assertEqual(self.quotes.call_count, 3)
+        self.assertEqual(self.put.call_count, 4)
 
     def test_existing_diagnostic_retry_branch_retries_525(self):
         with patch("sys.stdout", new=io.StringIO()), patch(

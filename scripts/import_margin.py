@@ -2,7 +2,7 @@
 import os, re, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from import_daily import TWSE,TPEX,fetch,quotes,number,upsert
+from import_daily import TWSE,TPEX,fetch,quotes,number,synchronize_source_dates,upsert
 from backfill_ohlc import calendar,endpoint,get,report_dates
 
 TW_FIELDS=["代號","名稱","買進","賣出","現金償還","前日餘額","今日餘額","次一營業日限額","買進","賣出","現券償還","前日餘額","今日餘額","次一營業日限額","資券互抵","註記"]
@@ -37,9 +37,12 @@ def main():
     if not dry and (not re.fullmatch(r"https://[a-z0-9]+\.supabase\.co",url) or not key): raise ValueError("Missing credentials")
     count=int(os.getenv("MARGIN_COUNT","2"))
     if not 1<=count<=20: raise ValueError("Use 1–20 sessions")
-    a,_,dt=quotes(fetch(TWSE),TWSE,"TWSE")
-    b,_,od=quotes(fetch(TPEX),TPEX,"TPEx")
-    if dt!=od: raise ValueError("Source dates differ")
+    feeds=synchronize_source_dates({
+        "TWSE": (lambda: quotes(fetch(TWSE),TWSE,"TWSE"), lambda x:x[2]),
+        "TPEx": (lambda: quotes(fetch(TPEX),TPEX,"TPEx"), lambda x:x[2]),
+    }, ValueError)
+    a,_,dt=feeds["TWSE"]
+    b,_,_=feeds["TPEx"]
     anchor=os.getenv("MARGIN_ANCHOR","").strip() or dt
     if anchor>dt: raise ValueError("Invalid anchor")
     days=calendar(anchor,count)
