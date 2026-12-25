@@ -2,7 +2,7 @@
 import os,re,time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from import_daily import TWSE,TPEX,fetch,quotes,synchronize_source_dates,upsert
+from import_daily import TWSE,TPEX,fetch,quotes,synchronize_source_dates,upsert,required_schedule_target
 from backfill_ohlc import calendar,endpoint
 from diagnose_v11 import request,retry
 from diagnose_market_flows import parse
@@ -20,6 +20,7 @@ def main():
     }, ValueError)
     _,_,dt=feeds["TWSE"]
     anchor=os.getenv("MARKET_FLOW_ANCHOR","").strip() or dt
+    if required_schedule_target() and (anchor != dt or count != 1): raise ValueError("Scheduled anchor/count differs from target; no writes performed")
     if anchor>dt: raise ValueError("Invalid anchor")
     days=calendar(anchor,count)
     if len(days)!=count or days[0]!=anchor: raise ValueError("Calendar mismatch")

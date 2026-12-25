@@ -21,6 +21,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Freeze scheduled Taipei target
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = "1" || { echo "Scheduled rerun has ambiguous nominal date; primary blocked"; exit 1; }
+          target=$(python3 -B -c 'import sys; sys.path.insert(0,"scripts"); from datetime import datetime; from zoneinfo import ZoneInfo; from import_daily import scheduled_target; print(scheduled_target(datetime.now(ZoneInfo("Asia/Taipei")),(23,5)))')
+          echo "TARGET_TRADING_DATE=$target" >> "$GITHUB_ENV"
+          echo "Scheduled Taipei target: $target"
       - name: Validate and import latest borrowed-share short sales
         id: primary
         env:

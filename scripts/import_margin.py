@@ -2,7 +2,7 @@
 import os, re, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from import_daily import TWSE,TPEX,fetch,quotes,number,synchronize_source_dates,upsert
+from import_daily import TWSE,TPEX,fetch,quotes,number,synchronize_source_dates,upsert,required_schedule_target
 from backfill_ohlc import calendar,endpoint,get,report_dates
 
 TW_FIELDS=["代號","名稱","買進","賣出","現金償還","前日餘額","今日餘額","次一營業日限額","買進","賣出","現券償還","前日餘額","今日餘額","次一營業日限額","資券互抵","註記"]
@@ -44,6 +44,7 @@ def main():
     a,_,dt=feeds["TWSE"]
     b,_,_=feeds["TPEx"]
     anchor=os.getenv("MARGIN_ANCHOR","").strip() or dt
+    if required_schedule_target() and (anchor != dt or count != 1): raise ValueError("Scheduled anchor/count differs from target; no writes performed")
     if anchor>dt: raise ValueError("Invalid anchor")
     days=calendar(anchor,count)
     if len(days)!=count or days[0]!=anchor: raise ValueError("Anchor not verified")

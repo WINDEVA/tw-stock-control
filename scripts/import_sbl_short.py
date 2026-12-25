@@ -2,7 +2,7 @@
 import os,re,time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from import_daily import TWSE,TPEX,fetch,quotes,number,upsert,synchronize_source_dates
+from import_daily import TWSE,TPEX,fetch,quotes,number,upsert,synchronize_source_dates,required_schedule_target
 from backfill_ohlc import calendar,endpoint,report_dates
 from diagnose_v11 import request,retry,tables
 from import_margin import parse as margin_parse
@@ -63,6 +63,7 @@ def main():
     a,_,dt=feeds["TWSE"]
     b,_,od=feeds["TPEx"]
     anchor=("2026-11-27" if dry and os.getenv("GITHUB_EVENT_NAME")=="push" else os.getenv("SBL_ANCHOR","").strip()) or dt
+    if required_schedule_target() and (anchor != dt or count != 1): raise ValueError("Scheduled anchor/count differs from target; no writes performed")
     if anchor>dt: raise ValueError("Invalid anchor")
     days=calendar(anchor,count)
     if len(days)!=count or days[0]!=anchor: raise ValueError("Calendar mismatch")

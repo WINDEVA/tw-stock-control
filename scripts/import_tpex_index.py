@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from import_daily import INDEX, fetch, index_rows
+from import_daily import INDEX, fetch, index_rows, required_schedule_target
 from preview_tpex_index import INDEX as TPEX_NAME, decimal_field, iso_date, preview, report_url
 
 TPEX_DAILY = "https://www.tpex.org.tw/openapi/v1/tpex_daily_trading_index"
@@ -128,7 +128,10 @@ def run(env=os.environ, validate=validated_latest, save=insert_only):
         key = env.get("SUPABASE_WRITE_KEY", "")
         if not re.fullmatch(r"https://[a-z0-9]+\.supabase\.co", url) or not key:
             raise ValueError("Missing backend connection configuration")
+    target = required_schedule_target(env)
     row = validate()
+    if target and row["trading_date"] != target:
+        raise ValueError("TPEx index date differs from scheduled target; no writes performed")
     if dry == "1":
         return row, "validated only"
     return row, "inserted and verified" if save(row, url, key) else "already present and verified"
