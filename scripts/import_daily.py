@@ -166,15 +166,46 @@ def import_institutional(dt,listed,otc,url,key,dry):
             errors.append(market)
     if errors: raise SystemExit("Institutional sources incomplete: "+",".join(errors)+"; validated closing data unaffected.")
 
+def scheduled_target(now, cutoff):
+    """Bounded Taipei nominal slot; never roll a scheduled run to an earlier session."""
+    local = now.astimezone(ZoneInfo("Asia/Taipei"))
+    clock = (local.hour, local.minute)
+    if clock >= cutoff:
+        target = local.date()
+    elif clock < (8, 30):
+        target = local.date() - timedelta(days=1)
+    else:
+        raise ValueError("Scheduled primary outside safe nominal slot; dated recovery remains independent")
+    if target.weekday() >= 5:
+        raise ValueError("Scheduled target is a weekend; no primary writes")
+    return target.isoformat()
+
+
+def required_schedule_target(env=os.environ):
+    if env.get("GITHUB_EVENT_NAME") != "schedule":
+        return None
+    raw = env.get("TARGET_TRADING_DATE", "")
+    try:
+        target = date.fromisoformat(raw)
+    except ValueError:
+        raise ValueError("Scheduled target missing or invalid; no primary writes") from None
+    if target.isoformat() != raw or target.weekday() >= 5:
+        raise ValueError("Scheduled target invalid or weekend; no primary writes")
+    return raw
+
+
 def synchronize_source_dates(sources, failure):
     """Retry lagging official feeds once; never roll a batch back to an older date."""
     import time
+    expected = required_schedule_target()
     values = {name: load() for name, (load, _) in sources.items()}
     def dates():
         return {name: get_date(values[name]) for name, (_, get_date) in sources.items()}
     observed = dates()
-    target = max(observed.values())
-    if len(set(observed.values())) == 1:
+    target = expected or max(observed.values())
+    if any(value > target for value in observed.values()):
+        raise failure(f"Source exceeds scheduled target; no writes performed. target={target}; observed={observed}")
+    if all(value == target for value in observed.values()):
         return values
     print("Official source dates differ; retrying lagging feeds:", observed, flush=True)
     time.sleep(15)
@@ -202,6 +233,10 @@ def main():
         "INDEX": (lambda: index_rows(retry_source(lambda:fetch(INDEX),INDEX)), lambda x:x[0]["trading_date"]),
     }, SystemExit)
     a,b,d1=feeds["TWSE"]
+    if required_schedule_target():
+        from backfill_ohlc import calendar
+        if calendar(d1,1) != [d1]:
+            raise SystemExit("Scheduled target not in dated official index calendar; no writes performed")
     c,d,d2=feeds["TPEx"]
     idx=feeds["INDEX"]
     if set(r["symbol"] for r in a)&set(r["symbol"] for r in c): raise SystemExit("Overlapping securities; no writes performed")
