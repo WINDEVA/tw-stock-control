@@ -3,7 +3,7 @@ import os, re, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from import_daily import TWSE,TPEX,fetch,quotes,number,synchronize_source_dates,upsert,required_schedule_target
-from backfill_ohlc import calendar,endpoint,get,report_dates
+from backfill_ohlc import calendar,endpoint,get,report_dates,retry_source
 
 TW_FIELDS=["代號","名稱","買進","賣出","現金償還","前日餘額","今日餘額","次一營業日限額","買進","賣出","現券償還","前日餘額","今日餘額","次一營業日限額","資券互抵","註記"]
 OT_FIELDS=["代號","名稱","前資餘額(張)","資買","資賣","現償","資餘額","資屬證金","資使用率(%)","資限額","前券餘額(張)","券賣","券買","券償","券餘額","券屬證金","券使用率(%)","券限額","資券相抵(張)","備註"]
@@ -38,8 +38,8 @@ def main():
     count=int(os.getenv("MARGIN_COUNT","2"))
     if not 1<=count<=20: raise ValueError("Use 1–20 sessions")
     feeds=synchronize_source_dates({
-        "TWSE": (lambda: quotes(fetch(TWSE),TWSE,"TWSE"), lambda x:x[2]),
-        "TPEx": (lambda: quotes(fetch(TPEX),TPEX,"TPEx"), lambda x:x[2]),
+        "TWSE": (lambda: quotes(retry_source(lambda:fetch(TWSE),TWSE),TWSE,"TWSE"), lambda x:x[2]),
+        "TPEx": (lambda: quotes(retry_source(lambda:fetch(TPEX),TPEX),TPEX,"TPEx"), lambda x:x[2]),
     }, ValueError)
     a,_,dt=feeds["TWSE"]
     b,_,_=feeds["TPEx"]
