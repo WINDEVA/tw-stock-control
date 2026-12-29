@@ -178,7 +178,13 @@ def scheduled_target(now, cutoff):
         raise ValueError("Scheduled primary outside safe nominal slot; dated recovery remains independent")
     if target.weekday() >= 5:
         raise ValueError("Scheduled target is a weekend; no primary writes")
-    return target.isoformat()
+    # Use only the existing dated FMTQIK session selector. Its absence is
+    # not proof of a civil holiday; no verified session means no primary.
+    from backfill_ohlc import calendar
+    nominal = target.isoformat()
+    if calendar(nominal, 1) != [nominal]:
+        raise ValueError("Scheduled target not verified by dated official index calendar; no primary writes")
+    return nominal
 
 
 def required_schedule_target(env=os.environ):
