@@ -52,15 +52,26 @@ def get(url):
 def endpoint(base,**params):
     return base+"?"+urllib.parse.urlencode(params)
 
+def _calendar_month_sessions(month,anchor):
+    """Use the existing official month report and positive dated index evidence."""
+    url=endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK",date=month.strftime("%Y%m%d"),response="json")
+    obj=get(url); f=obj["fields"]; di=f.index("日期"); ci=f.index("發行量加權股價指數")
+    days=set()
+    for row in obj["data"]:
+        dt=parse_date(row[di])
+        if dt[:7]==month.isoformat()[:7] and dt<=anchor and (number(row[ci]) or 0)>0: days.add(dt)
+    return days
+
+def current_month_sessions(anchor):
+    """One dated monthly report only; no history search or cross-month fallback."""
+    month=date.fromisoformat(anchor).replace(day=1)
+    return sorted(_calendar_month_sessions(month,anchor),reverse=True)
+
 def calendar(anchor,need):
     month=date.fromisoformat(anchor).replace(day=1)
     days=set()
     for _ in range(16):
-        url=endpoint("https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK",date=month.strftime("%Y%m%d"),response="json")
-        obj=get(url); f=obj["fields"]; di=f.index("日期"); ci=f.index("發行量加權股價指數")
-        for row in obj["data"]:
-            dt=parse_date(row[di])
-            if dt[:7]==month.isoformat()[:7] and dt<=anchor and (number(row[ci]) or 0)>0: days.add(dt)
+        days.update(_calendar_month_sessions(month,anchor))
         if len(days)>=need: return sorted(days,reverse=True)[:need]
         month=(month-timedelta(days=1)).replace(day=1)
         time.sleep(3)
