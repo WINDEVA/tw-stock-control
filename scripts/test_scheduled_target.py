@@ -17,7 +17,7 @@ class ScheduledTargetTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.dict("os.environ",self.env,clear=True).start()
         patch("time.sleep").start()
-    @patch("backfill_ohlc.calendar", side_effect=lambda day, need: [day])
+    @patch("backfill_ohlc.current_month_sessions", side_effect=lambda day: [day])
     def test_nominal_slots(self, calendar):
         tz=ZoneInfo("Asia/Taipei")
         self.assertEqual(daily.scheduled_target(datetime(2026,12,24,21,23,tzinfo=tz),(21,23)),"2026-12-24")
@@ -29,18 +29,18 @@ class ScheduledTargetTest(unittest.TestCase):
     def test_holiday_or_unpublished_session_blocked_before_target_export(self):
         tz=ZoneInfo("Asia/Taipei")
         # Synthetic official selector: a preceding completed day is not today's target.
-        with patch("backfill_ohlc.calendar", return_value=["2026-12-24"]) as select:
+        with patch("backfill_ohlc.current_month_sessions", return_value=["2026-12-24"]) as select:
             for now, cutoff in ((datetime(2026,12,25,21,23,tzinfo=tz),(21,23)),
                                 (datetime(2026,12,26,3,33,tzinfo=tz),(21,23)),
                                 (datetime(2026,12,26,4,34,tzinfo=tz),(23,5))):
                 with self.assertRaisesRegex(ValueError, "not verified by dated official index calendar"):
                     daily.scheduled_target(now,cutoff)
             self.assertEqual(select.call_count,3)
-            self.assertTrue(all(call.args==("2026-12-25",1) for call in select.call_args_list))
+            self.assertTrue(all(call.args==("2026-12-25",) for call in select.call_args_list))
 
     def test_calendar_transport_failure_does_not_fallback(self):
         tz=ZoneInfo("Asia/Taipei")
-        with patch("backfill_ohlc.calendar",side_effect=TimeoutError("fixture")):
+        with patch("backfill_ohlc.current_month_sessions",side_effect=TimeoutError("fixture")):
             with self.assertRaises(TimeoutError):
                 daily.scheduled_target(datetime(2026,12,24,21,23,tzinfo=tz),(21,23))
 
