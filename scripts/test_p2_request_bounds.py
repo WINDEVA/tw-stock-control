@@ -32,22 +32,20 @@ class CalendarBounds(unittest.TestCase):
         print("CALENDAR_BOUND",dict(calls),"attempts",sum(calls.values()),"sleep_s",sum(delays),"writes",save.call_count,flush=True)
         return calls,delays
 
-    def test_first_business_day_missing_prior_month_present(self):
+    def test_first_business_day_missing_no_prior_month_fallback(self):
         calls,delays=self.measure(prior_exists=True)
-        self.assertEqual(calls,{"20261201":1,"20261101":1})
-        self.assertEqual(delays,[3])
+        self.assertEqual(calls,{"20261201":1})
+        self.assertEqual(delays,[])
 
-    def test_first_business_day_missing_prior_month_retries(self):
+    def test_first_business_day_missing_after_two_transient_errors(self):
         calls,delays=self.measure(prior_exists=True,fail_twice=True)
-        self.assertEqual(calls,{"20261201":3,"20261101":3})
-        self.assertEqual(delays,[15,45,3,15,45])
+        self.assertEqual(calls,{"20261201":3})
+        self.assertEqual(delays,[15,45])
 
-    def test_all_months_empty_finite_bound(self):
-        calls,delays=self.measure(prior_exists=False,fail_twice=True)
-        self.assertEqual(len(calls),16)
-        self.assertTrue(all(n==3 for n in calls.values()))
-        self.assertEqual(sum(calls.values()),48)
-        self.assertEqual(delays,[15,45,3]*16)
+    def test_empty_month_terminates_no_sixteen_month_search(self):
+        calls,delays=self.measure(prior_exists=False)
+        self.assertEqual(calls,{"20261201":1})
+        self.assertEqual(delays,[])
 
     def test_persistent_transport_stops_first_month(self):
         calls,delays=self.measure(prior_exists=False,persistent=True)
@@ -60,6 +58,54 @@ class CalendarBounds(unittest.TestCase):
             self.assertEqual(get.call_count,1)
             sleep.assert_not_called()
         print("CALENDAR_BOUND target present attempts",get.call_count,"sleep_s",0,flush=True)
+
+    def test_target_present_after_two_transient_errors(self):
+        with patch.object(backfill,"get_once",side_effect=[TimeoutError("fixture"),TimeoutError("fixture"),{"stat":"OK","fields":FIELDS,"data":[[TARGET,100]]}]) as get, patch.object(backfill.time,"sleep") as sleep:
+            self.assertEqual(daily.scheduled_target(datetime(2026,12,1,21,23,tzinfo=TZ),(21,23)),TARGET)
+            self.assertEqual(get.call_count,3)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list],[15,45])
+        print("CALENDAR_BOUND target present with retries attempts",get.call_count,"sleep_s",60,flush=True)
+
+    def test_wrong_month_future_same_month_and_zero_index_refused(self):
+        data=[[PRIOR,100],["2026-12-02",100],[TARGET,0]]
+        with patch.object(backfill,"get_once",return_value={"stat":"OK","fields":FIELDS,"data":data}) as get, patch.object(backfill.time,"sleep") as sleep, patch.object(daily,"upsert") as save:
+            with self.assertRaisesRegex(ValueError,"not verified by dated official index calendar"):
+                daily.scheduled_target(datetime(2026,12,1,21,23,tzinfo=TZ),(21,23))
+            self.assertEqual(get.call_count,1)
+            sleep.assert_not_called()
+            save.assert_not_called()
+        print("CALENDAR_BOUND wrong month/future/zero attempts",get.call_count,"sleep_s",0,"writes",save.call_count,flush=True)
+
+    def test_malformed_schema_and_date_abort_without_retry(self):
+        for fixture in ({"stat":"OK","fields":["日期","wrong"],"data":[[TARGET,100]]},
+                        {"stat":"OK","fields":FIELDS,"data":[["invalid",100]]}):
+            with self.subTest(fixture=fixture), patch.object(backfill,"get_once",return_value=fixture) as get, patch.object(backfill.time,"sleep") as sleep, patch.object(daily,"upsert") as save:
+                with self.assertRaises(ValueError):
+                    daily.scheduled_target(datetime(2026,12,1,21,23,tzinfo=TZ),(21,23))
+                self.assertEqual(get.call_count,1)
+                sleep.assert_not_called()
+                save.assert_not_called()
+                print("CALENDAR_BOUND malformed attempts",get.call_count,"sleep_s",0,"writes",save.call_count,flush=True)
+
+    def test_exact_target_with_earlier_session_in_same_month(self):
+        data=[["2026-12-01",100],["2026-12-02",100]]
+        with patch.object(backfill,"get_once",return_value={"stat":"OK","fields":FIELDS,"data":data}) as get, patch.object(backfill.time,"sleep") as sleep:
+            self.assertEqual(daily.scheduled_target(datetime(2026,12,2,21,23,tzinfo=TZ),(21,23)),"2026-12-02")
+            self.assertEqual(get.call_count,1)
+            sleep.assert_not_called()
+
+    def test_existing_history_calendar_still_uses_previous_month(self):
+        calls=[]
+        def synthetic(url):
+            month=parse_qs(urlsplit(url).query)["date"][0]
+            calls.append(month)
+            dates=[[PRIOR,100]] if month=="20261101" else []
+            return {"stat":"OK","fields":FIELDS,"data":dates}
+        with patch.object(backfill,"get_once",side_effect=synthetic), patch.object(backfill.time,"sleep") as sleep:
+            self.assertEqual(backfill.calendar(TARGET,1),[PRIOR])
+            self.assertEqual(calls,["20261201","20261101"])
+            self.assertEqual([c.args[0] for c in sleep.call_args_list],[3])
+        print("HISTORY_BOUND existing caller unchanged",calls,"sleep_s",3,flush=True)
 
 class MarginComposedBounds(unittest.TestCase):
     def measure(self, tw_values, tp_values, success):
