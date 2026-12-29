@@ -1,4 +1,7 @@
 # P2 追加離線量測｜回覆 8175960472（2026-12-29）
+
+> **歷史證據／已被新 A 縮限取代。** 此文保留當時版本及原始輸出；12/29 使用者後續選擇首先縮限名目日當月，最新候選、驗收及放行界線見 [P2 當月 Freeze 新版](p2-current-month-freeze-20261229.md)。本文舊 A 次數/延遲與測試數不適用於新 head，B 舊證據可參照但已重跑全回歸。
+
 **僅量測、未改 production 程式、workflow 或正式設定。** 原驗收 head a24f865ee25d8e3a7eb6cf729669af421ff1ff65；本次只新增 test_p2_request_bounds.py 與本證據，待美琴針對新 head 再核對。無登入、網路來源抓取、正式庫讀寫、日更重跑、合併、部署。原 58/58 保留；追加 10/10（exit 0）。不是正式時效驗收。
 
 測試於 `env -i PATH=/usr/bin:/bin python3 -B` 使用固定 commit 的 import_daily.py、import_margin.py、backfill_ohlc.py 與本新增測試之記憶體 loader；socket.connect/connect_ex/urlopen 一律以 AssertionError 阻止真實網路，測試使用 get_once/fetch/parse/upsert 合成 mock。固定名目日 2026-12-01 及前日 2026-11-30 僅合成 fixture，不宣稱當日實際休市或有交易。0.043s 是本機 mock 執行耗時，不是外部來源延遲。
