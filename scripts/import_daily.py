@@ -178,7 +178,13 @@ def scheduled_target(now, cutoff):
         raise ValueError("Scheduled primary outside safe nominal slot; dated recovery remains independent")
     if target.weekday() >= 5:
         raise ValueError("Scheduled target is a weekend; no primary writes")
-    return target.isoformat()
+    # Verify only the nominal date's own month. No previous-month fallback:
+    # absence is not proof of civil holiday, only an unverified session.
+    from backfill_ohlc import current_month_sessions
+    nominal = target.isoformat()
+    if nominal not in current_month_sessions(nominal):
+        raise ValueError("Scheduled target not verified by dated official index calendar; no primary writes")
+    return nominal
 
 
 def required_schedule_target(env=os.environ):

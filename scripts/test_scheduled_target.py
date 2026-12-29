@@ -17,15 +17,33 @@ class ScheduledTargetTest(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.dict("os.environ",self.env,clear=True).start()
         patch("time.sleep").start()
-    def test_nominal_slots(self):
+    @patch("backfill_ohlc.current_month_sessions", side_effect=lambda day: [day])
+    def test_nominal_slots(self, calendar):
         tz=ZoneInfo("Asia/Taipei")
         self.assertEqual(daily.scheduled_target(datetime(2026,12,24,21,23,tzinfo=tz),(21,23)),"2026-12-24")
         self.assertEqual(daily.scheduled_target(datetime(2026,12,25,3,33,tzinfo=tz),(21,23)),"2026-12-24")
         self.assertEqual(daily.scheduled_target(datetime(2026,12,25,4,34,tzinfo=tz),(23,5)),"2026-12-24")
-        self.assertEqual(daily.scheduled_target(datetime(2026,12,25,21,23,tzinfo=tz),(21,23)),"2026-12-25")
-        self.assertEqual(daily.scheduled_target(datetime(2026,12,26,3,33,tzinfo=tz),(21,23)),"2026-12-25")
+        
         with self.assertRaises(ValueError): daily.scheduled_target(datetime(2026,12,26,21,23,tzinfo=tz),(21,23))
         with self.assertRaises(ValueError): daily.scheduled_target(datetime(2026,12,25,12,0,tzinfo=tz),(21,23))
+    def test_holiday_or_unpublished_session_blocked_before_target_export(self):
+        tz=ZoneInfo("Asia/Taipei")
+        # Synthetic official selector: a preceding completed day is not today's target.
+        with patch("backfill_ohlc.current_month_sessions", return_value=["2026-12-24"]) as select:
+            for now, cutoff in ((datetime(2026,12,25,21,23,tzinfo=tz),(21,23)),
+                                (datetime(2026,12,26,3,33,tzinfo=tz),(21,23)),
+                                (datetime(2026,12,26,4,34,tzinfo=tz),(23,5))):
+                with self.assertRaisesRegex(ValueError, "not verified by dated official index calendar"):
+                    daily.scheduled_target(now,cutoff)
+            self.assertEqual(select.call_count,3)
+            self.assertTrue(all(call.args==("2026-12-25",) for call in select.call_args_list))
+
+    def test_calendar_transport_failure_does_not_fallback(self):
+        tz=ZoneInfo("Asia/Taipei")
+        with patch("backfill_ohlc.current_month_sessions",side_effect=TimeoutError("fixture")):
+            with self.assertRaises(TimeoutError):
+                daily.scheduled_target(datetime(2026,12,24,21,23,tzinfo=tz),(21,23))
+
     def test_all_stale_four_actual_main_paths_zero_write(self):
         with patch.dict("os.environ",{"TARGET_TRADING_DATE":"2026-12-25"}):
             for mod in (daily,margin,flows,sbl):
